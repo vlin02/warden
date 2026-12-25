@@ -1,6 +1,6 @@
 {
   "name": "warden",
-  "description": "A bit more chrome-native feeling Bitwarden",
+  "description": "A bit more chrome-native Bitwarden",
   "private": true,
   "license": "GPL-3.0-only",
   "type": "module",
