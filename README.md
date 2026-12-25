@@ -4,7 +4,14 @@
 <h1 align="center">Warden</h1>
 <p align="center">A bit more chrome-native Bitwarden</p>
 
-Warden is an independent, experimental fork of the [Bitwarden browser extension](https://github.com/bitwarden/clients) for desktop Chrome. It simplifies the vault, autofill suggestions and passkey dialogs. Click an eligible login to fill it from search, favorites or suggestions. Use the row menu to view its details.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/dark.png">
+  <img src="screenshots/light.png" alt="Warden’s vault, autofill suggestions and passkey picker with fictional accounts">
+</picture>
+
+Warden is an independent, experimental fork of the [Bitwarden browser extension](https://github.com/bitwarden/clients) for desktop Chrome. The preview uses fictional accounts.
+
+Click a login to fill it from suggestions, favorites or search. The copy icon opens the available fields. Select the chevron to see details and choose **Edit** to make changes.
 
 ## Build
 
