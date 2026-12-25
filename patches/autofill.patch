@@ -1,0 +1,2501 @@
+diff --git a/apps/browser/src/autofill/background/abstractions/overlay.background.ts b/apps/browser/src/autofill/background/abstractions/overlay.background.ts
+index abeb40d7725f1e6ef731dc845aea2d99ca14d559..112d63cb0f5b68ffeafef893e9db9974b0e5fd68 100644
+--- a/apps/browser/src/autofill/background/abstractions/overlay.background.ts
++++ b/apps/browser/src/autofill/background/abstractions/overlay.background.ts
+@@ -176,6 +176,8 @@ export type OverlayPortCommand =
+ 
+ export type OverlayPortMessage = {
+   command: OverlayPortCommand;
++  emptyList?: boolean;
++  styles?: Partial<CSSStyleDeclaration>;
+   direction?: "up" | "down" | "left" | "right";
+   inlineMenuCipherId?: string;
+   addNewCipherType?: CipherType;
+@@ -198,6 +200,7 @@ export type InlineMenuCipherData = {
+   login?: {
+     totp?: string;
+     totpField?: boolean;
++    hasPassword?: boolean;
+     totpCodeTimeInterval?: number;
+     username?: string;
+     passkey: {
+@@ -239,7 +242,7 @@ export type OverlayBackgroundExtensionMessageHandlers = {
+   [key: string]: CallableFunction;
+   autofillOverlayElementClosed: ({ message, sender }: BackgroundOnMessageHandlerParams) => void;
+   autofillOverlayAddNewVaultItem: ({ message, sender }: BackgroundOnMessageHandlerParams) => void;
+-  triggerAutofillOverlayReposition: ({ sender }: BackgroundSenderParam) => void;
++  triggerAutofillOverlayReposition: ({ sender, message }: BackgroundOnMessageHandlerParams) => void;
+   checkIsInlineMenuCiphersPopulated: ({ sender }: BackgroundSenderParam) => void;
+   updateFocusedFieldData: ({ message, sender }: BackgroundOnMessageHandlerParams) => void;
+   updateIsFieldCurrentlyFocused: ({ message, sender }: BackgroundOnMessageHandlerParams) => void;
+@@ -298,6 +301,7 @@ export type InlineMenuListPortMessageHandlers = {
+   [key: string]: CallableFunction;
+   checkAutofillInlineMenuButtonFocused: ({ port }: PortConnectionParam) => void;
+   autofillInlineMenuBlurred: ({ port }: PortConnectionParam) => void;
++  openInlineVault: ({ port }: PortConnectionParam) => void;
+   unlockVault: ({ port }: PortConnectionParam) => void;
+   fillAutofillInlineMenuCipher: ({ message, port }: PortOnMessageHandlerParams) => void;
+   addNewVaultItem: ({ message, port }: PortOnMessageHandlerParams) => void;
+diff --git a/apps/browser/src/autofill/background/context-menus.background.spec.ts b/apps/browser/src/autofill/background/context-menus.background.spec.ts
+index 7f145da9243d685f0701339f8f93ed4039bf1945..be4a07843736a858fd767e11a6a9ee4f7cde9a56 100644
+--- a/apps/browser/src/autofill/background/context-menus.background.spec.ts
++++ b/apps/browser/src/autofill/background/context-menus.background.spec.ts
+@@ -54,6 +54,15 @@ describe("ContextMenusBackground", () => {
+     jest.clearAllMocks();
+   });
+ 
++  it("reports click failures when a required receiver disappears", async () => {
++    const error = new Error("Could not establish connection. Receiving end does not exist.");
++    contextMenuClickedHandler.run.mockRejectedValueOnce(error);
++    const click = (chrome.contextMenus.onClicked.addListener as jest.Mock).mock.calls[0][0];
++    click({}, createChromeTabMock({ id: 21 }));
++    await flushPromises();
++    expect(logService.error).toHaveBeenCalledWith(error);
++  });
++
+   describe("getAutofillTriageResult", () => {
+     const extensionId = "test-extension-id";
+     const tabId = 42;
+diff --git a/apps/browser/src/autofill/background/context-menus.background.ts b/apps/browser/src/autofill/background/context-menus.background.ts
+index c4109b5fd9e298891186a8664b2de7c9ac79f18a..f11def6f1497ff31239ba1212c2ba4a6c89f4d54 100644
+--- a/apps/browser/src/autofill/background/context-menus.background.ts
++++ b/apps/browser/src/autofill/background/context-menus.background.ts
+@@ -30,7 +30,9 @@ export default class ContextMenusBackground {
+ 
+     this.contextMenus.onClicked.addListener((info, tab) => {
+       if (tab) {
+-        return this.contextMenuClickedHandler.run(info, tab);
++        void this.contextMenuClickedHandler
++          .run(info, tab)
++          .catch((error) => this.logService.error(error));
+       }
+     });
+ 
+diff --git a/apps/browser/src/autofill/background/overlay.background.spec.ts b/apps/browser/src/autofill/background/overlay.background.spec.ts
+index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..41d66bd3cfade0341340531d689b05368809e445 100644
+--- a/apps/browser/src/autofill/background/overlay.background.spec.ts
++++ b/apps/browser/src/autofill/background/overlay.background.spec.ts
+@@ -676,6 +676,42 @@ describe("OverlayBackground", () => {
+           repositionInlineMenuSpy = jest.spyOn(overlayBackground as any, "repositionInlineMenu");
+         });
+ 
++        it("keeps the menu closed when a resize was queued before scrolling", async () => {
++          overlayBackground["focusedFieldData"] = createFocusedFieldDataMock({
++            tabId,
++            frameId: sender.frameId,
++          });
++          overlayBackground["isFieldCurrentlyFocused"] = true;
++          sendMockExtensionMessage({ command: "triggerAutofillOverlayReposition" }, sender);
++          sendMockExtensionMessage(
++            { command: "triggerAutofillOverlayReposition", forceCloseInlineMenu: true },
++            sender,
++          );
++          await flushOverlayRepositionPromises();
++          expect(tabsSendMessageSpy).not.toHaveBeenCalledWith(
++            expect.anything(),
++            expect.objectContaining({ command: "appendAutofillInlineMenuToDom" }),
++            expect.anything(),
++          );
++        });
++
++        it("dismisses repeated scrolls without queuing a reopen", async () => {
++          const close = jest.spyOn(overlayBackground as any, "closeInlineMenu");
++          overlayBackground["focusedFieldData"] = createFocusedFieldDataMock({
++            tabId,
++            frameId: sender.frameId,
++          });
++          for (let i = 0; i < 2; i++) {
++            sendMockExtensionMessage(
++              { command: "triggerAutofillOverlayReposition", forceCloseInlineMenu: true },
++              sender,
++            );
++            await flushOverlayRepositionPromises();
++          }
++          expect(close).toHaveBeenCalledWith(sender, { forceCloseInlineMenu: true });
++          expect(repositionInlineMenuSpy).not.toHaveBeenCalled();
++        });
++
+         describe("blocking a reposition of the overlay", () => {
+           it("blocks repositioning when the focused field data is not set", async () => {
+             overlayBackground["focusedFieldData"] = undefined;
+@@ -1237,6 +1273,7 @@ describe("OverlayBackground", () => {
+             login: {
+               username: "username-1",
+               passkey: null,
++              hasPassword: true,
+               totpField: false,
+             },
+             name: "name-1",
+@@ -1428,6 +1465,7 @@ describe("OverlayBackground", () => {
+               login: {
+                 username: loginCipher1.login.username,
+                 passkey: null,
++                hasPassword: true,
+                 totpField: false,
+               },
+               name: loginCipher1.name,
+@@ -1553,6 +1591,7 @@ describe("OverlayBackground", () => {
+                 rpName: passkeyCipher.login.fido2Credentials[0].rpName,
+                 userName: passkeyCipher.login.fido2Credentials[0].userName,
+               },
++              hasPassword: true,
+               totpField: false,
+             },
+           },
+@@ -1572,6 +1611,7 @@ describe("OverlayBackground", () => {
+             login: {
+               username: passkeyCipher.login.username,
+               passkey: null,
++              hasPassword: true,
+               totpField: false,
+             },
+           },
+@@ -1591,6 +1631,7 @@ describe("OverlayBackground", () => {
+             login: {
+               username: loginCipher1.login.username,
+               passkey: null,
++              hasPassword: true,
+               totpField: false,
+             },
+           },
+@@ -1639,6 +1680,7 @@ describe("OverlayBackground", () => {
+             login: {
+               username: passkeyCipher.login.username,
+               passkey: null,
++              hasPassword: true,
+               totpField: false,
+             },
+           },
+@@ -1658,6 +1700,7 @@ describe("OverlayBackground", () => {
+             login: {
+               username: loginCipher1.login.username,
+               passkey: null,
++              hasPassword: true,
+               totpField: false,
+             },
+           },
+@@ -1706,6 +1749,7 @@ describe("OverlayBackground", () => {
+             login: {
+               username: passkeyCipher.login.username,
+               passkey: null,
++              hasPassword: true,
+               totpField: false,
+             },
+           },
+@@ -1725,6 +1769,7 @@ describe("OverlayBackground", () => {
+             login: {
+               username: loginCipher1.login.username,
+               passkey: null,
++              hasPassword: true,
+               totpField: false,
+             },
+           },
+@@ -1771,6 +1816,7 @@ describe("OverlayBackground", () => {
+               login: {
+                 username: loginCipher1.login.username,
+                 passkey: null,
++                hasPassword: true,
+                 totpField: false,
+               },
+             },
+@@ -1790,6 +1836,7 @@ describe("OverlayBackground", () => {
+               login: {
+                 username: loginCipher2.login.username,
+                 passkey: null,
++                hasPassword: true,
+                 totpField: false,
+               },
+             },
+@@ -3123,6 +3170,22 @@ describe("OverlayBackground", () => {
+         expect(overlayBackground["isInlineMenuListVisible"]).toBe(false);
+       });
+ 
++      it("preserves empty-list visibility through reposition and forgets it on close", () => {
++        sendMockExtensionMessage({ command: "updateFocusedFieldData", focusedFieldData }, sender);
++        overlayBackground["emptyList"] = true;
++        overlayBackground["showEmptyList"] = true;
++        const hidden = { overlayElement: AutofillOverlayElement.List, isVisible: false };
++        overlayBackground["updateInlineMenuElementIsVisibleStatus"](hidden, sender);
++        expect(overlayBackground["emptyList"]).toBe(true);
++        expect(overlayBackground["showEmptyList"]).toBe(true);
++        overlayBackground["updateInlineMenuElementIsVisibleStatus"](
++          { ...hidden, forceUpdate: true },
++          sender,
++        );
++        expect(overlayBackground["emptyList"]).toBe(false);
++        expect(overlayBackground["showEmptyList"]).toBe(false);
++      });
++
+       it("updates the visibility status of the inline menu button", async () => {
+         sendMockExtensionMessage({ command: "updateFocusedFieldData", focusedFieldData }, sender);
+ 
+@@ -3601,6 +3664,23 @@ describe("OverlayBackground", () => {
+       });
+     });
+     describe("handles menu position when input is focused", () => {
++      it("fits above the field when the footer overflows and returns below when shorter", () => {
++        overlayBackground["focusedFieldData"] = createFocusedFieldDataMock({
++          focusedFieldRects: { width: 320, height: 40, top: 680, left: 30 },
++        });
++        overlayBackground["getInlineMenuListPosition"](null, 800);
++        overlayBackground["updateInlineMenuListHeight"]({ styles: { height: "94px" } });
++        expect(overlayBackground["inlineMenuPosition"].list?.top).toBe(584);
++        expect(overlayBackground["getInlineMenuListPosition"](null, 800).top).toBe("584px");
++        expect(overlayBackground["getInlineMenuListPosition"](null, 900).top).toBe("720px");
++        expect(overlayBackground["getInlineMenuListPosition"](null, 800).top).toBe("584px");
++        overlayBackground["updateInlineMenuListHeight"]({ styles: { height: "54px" } });
++        expect(overlayBackground["inlineMenuPosition"].list?.top).toBe(720);
++        overlayBackground["updateInlineMenuListHeight"]({ styles: { height: "94px" } });
++        overlayBackground["storeOverlayPort"](createPortSpyMock(AutofillOverlayPort.List));
++        expect(overlayBackground["getInlineMenuListPosition"](null, 800).top).toBe("720px");
++      });
++
+       it("sets button and menu width and position when non-multi-input totp field is focused", async () => {
+         const subframe = {
+           top: 0,
+@@ -4346,6 +4426,28 @@ describe("OverlayBackground", () => {
+       });
+     });
+ 
++    it("opens the vault only from the current list and its focused tab", async () => {
++      const action = chrome.action;
++      const openPopup = jest.fn().mockResolvedValue(undefined);
++      chrome.action = { ...action, openPopup };
++      try {
++        overlayBackground["focusedFieldData"] = createFocusedFieldDataMock({ tabId: 2 });
++        sendPortMessage(listMessageConnectorSpy, { command: "openInlineVault", portKey });
++        overlayBackground["focusedFieldData"] = createFocusedFieldDataMock({ tabId: 1 });
++        sendPortMessage(listMessageConnectorSpy, {
++          command: "openInlineVault",
++          portKey: "expired",
++        });
++        expect(openPopup).not.toHaveBeenCalled();
++        sendPortMessage(listMessageConnectorSpy, { command: "openInlineVault", portKey });
++        await flushPromises();
++        expect(openPopup).toHaveBeenCalledTimes(1);
++        expect(openPopup).toHaveBeenCalledWith({ windowId: sender.tab.windowId });
++      } finally {
++        chrome.action = action;
++      }
++    });
++
+     describe("viewSelectedCipher message handler", () => {
+       let openViewVaultItemPopoutSpy: jest.SpyInstance;
+ 
+@@ -4409,6 +4511,46 @@ describe("OverlayBackground", () => {
+     });
+ 
+     describe("updateAutofillInlineMenuListHeight message handler", () => {
++      it("hides automatic empty results, honors explicit requests and restores late matches", async () => {
++        const command = "updateAutofillInlineMenuListHeight";
++        const expectVisibility = (visibility: string) =>
++          expect(listPortSpy.postMessage).toHaveBeenLastCalledWith({
++            command: "updateAutofillInlineMenuPosition",
++            styles: expect.objectContaining({ visibility }),
++          });
++
++        sendPortMessage(listMessageConnectorSpy, { command, emptyList: true, portKey });
++        sendPortMessage(listMessageConnectorSpy, { command, styles: { height: "66px" }, portKey });
++        expectVisibility("hidden");
++        overlayBackground["focusInlineMenuList"]();
++        expect(listPortSpy.postMessage).toHaveBeenCalledWith({
++          command: "updateAutofillInlineMenuPosition",
++          styles: { visibility: "visible" },
++        });
++        overlayBackground["setEmptyListIntent"](false);
++        expectVisibility("hidden");
++        overlayBackground["setEmptyListIntent"](true);
++        expectVisibility("visible");
++        overlayBackground["setEmptyListIntent"](false);
++        sendPortMessage(listMessageConnectorSpy, { command, emptyList: false, portKey });
++        expectVisibility("visible");
++      });
++
++      it("retains an early measurement and ignores an expired list", async () => {
++        const oldList = listPortSpy;
++        const oldConnector = listMessageConnectorSpy;
++        await initOverlayElementPorts({ initList: true, initButton: false });
++        overlayBackground["focusedFieldData"] = createFocusedFieldDataMock({
++          focusedFieldRects: { width: 320, height: 40, top: 680, left: 30 },
++        });
++        const command = "updateAutofillInlineMenuListHeight";
++        sendPortMessage(listMessageConnectorSpy, { command, styles: { height: "94px" }, portKey });
++        sendPortMessage(oldConnector, { command, styles: { height: "10px" }, portKey });
++        triggerPortOnDisconnectEvent(oldList);
++        expect(overlayBackground["inlineMenuListPort"]).toBe(listPortSpy);
++        expect(overlayBackground["getInlineMenuListPosition"](null, 800).top).toBe("584px");
++      });
++
+       it("sends a message to the list port to update the menu iframe position", () => {
+         sendPortMessage(listMessageConnectorSpy, {
+           command: "updateAutofillInlineMenuListHeight",
+@@ -4418,7 +4560,7 @@ describe("OverlayBackground", () => {
+ 
+         expect(listPortSpy.postMessage).toHaveBeenCalledWith({
+           command: "updateAutofillInlineMenuPosition",
+-          styles: { height: "100px" },
++          styles: { height: "100px", visibility: "visible" },
+         });
+       });
+ 
+diff --git a/apps/browser/src/autofill/background/overlay.background.ts b/apps/browser/src/autofill/background/overlay.background.ts
+index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..d98211df8aa74b00c3e8494a01725cdc484fe0a4 100644
+--- a/apps/browser/src/autofill/background/overlay.background.ts
++++ b/apps/browser/src/autofill/background/overlay.background.ts
+@@ -179,9 +179,14 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+   private focusedFieldData: FocusedFieldData | null = null;
+   private allFieldData: AutofillField[] = [];
+   private isFieldCurrentlyFocused: boolean = false;
++  private dismissedByScroll = false;
++  private listHeight = 0;
++  private listAnchor?: { top: number; bottom: number; viewport: number };
+   private isFieldCurrentlyFilling: boolean = false;
+   private isInlineMenuButtonVisible: boolean = false;
+   private isInlineMenuListVisible: boolean = false;
++  private emptyList = false;
++  private showEmptyList = false;
+   private showPasskeysLabelsWithinInlineMenu: boolean = false;
+   private passkeyAuthTabId: number | null = null;
+   private readonly validPortConnections: Set<string> = new Set([
+@@ -194,8 +199,10 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+     autofillOverlayElementClosed: ({ message, sender }) =>
+       this.overlayElementClosed(message, sender),
+     autofillOverlayAddNewVaultItem: ({ message, sender }) => this.addNewVaultItem(message, sender),
+-    triggerAutofillOverlayReposition: ({ sender }) =>
+-      void this.withSenderTab(sender, () => this.triggerOverlayReposition(sender)),
++    triggerAutofillOverlayReposition: ({ sender, message }) =>
++      void this.withSenderTab(sender, () =>
++        this.triggerOverlayReposition(sender, message.forceCloseInlineMenu),
++      ),
+     checkIsInlineMenuCiphersPopulated: ({ sender }) =>
+       this.checkIsInlineMenuCiphersPopulated(sender),
+     updateFocusedFieldData: ({ message, sender }) => this.setFocusedFieldData(message, sender),
+@@ -250,6 +257,12 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+     checkAutofillInlineMenuButtonFocused: ({ port }) =>
+       this.checkInlineMenuButtonFocused(port.sender),
+     autofillInlineMenuBlurred: ({ port }) => this.checkInlineMenuButtonFocused(port.sender),
++    openInlineVault: ({ port }) => {
++      if (port.sender?.tab && this.senderTabHasFocusedField(port.sender)) {
++        this.closeInlineMenu(port.sender, { forceCloseInlineMenu: true });
++        return chrome.action.openPopup({ windowId: port.sender.tab.windowId });
++      }
++    },
+     unlockVault: ({ port }) => this.unlockVault(port),
+     fillAutofillInlineMenuCipher: ({ message, port }) => this.fillInlineMenuCipher(message, port),
+     addNewVaultItem: ({ message, port }) => this.getNewVaultItemDetails(message, port),
+@@ -389,8 +402,11 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+       .subscribe();
+ 
+     // FadeIn Observable behavior
+-    merge(this.startInlineMenuFadeIn$.pipe(debounceTime(150)), this.cancelInlineMenuFadeIn$)
+-      .pipe(switchMap((cancelSignal) => this.triggerInlineMenuFadeIn(!!cancelSignal)))
++    merge(this.startInlineMenuFadeIn$, this.cancelInlineMenuFadeIn$)
++      .pipe(
++        debounceTime(0),
++        switchMap((cancelSignal) => this.triggerInlineMenuFadeIn(!!cancelSignal)),
++      )
+       .subscribe();
+ 
+     // Dump targeting rules' cached page details when fill assist becomes
+@@ -906,6 +922,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+       const userName = typeof fido2Cred?.userName === "string" ? fido2Cred.userName : undefined;
+       inlineMenuData.login = {
+         username: cipher.login.username,
++        hasPassword: !!cipher.login.password,
+         totp: totpResponse?.code,
+         totpField: this.isTotpFieldForCurrentField(),
+         totpCodeTimeInterval: totpResponse?.period,
+@@ -1393,7 +1410,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+   private async updateInlineMenuPositionAfterRepositionEvent(
+     sender: chrome.runtime.MessageSender | void,
+   ) {
+-    if (!sender || !this.isFieldCurrentlyFocused) {
++    if (this.dismissedByScroll || !sender || !this.isFieldCurrentlyFocused) {
+       return;
+     }
+ 
+@@ -1765,6 +1782,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+     this.inlineMenuListMessageConnectorPort?.disconnect();
+     this.inlineMenuListMessageConnectorPort = null;
+     this.isInlineMenuListVisible = false;
++    this.resetList();
+   }
+ 
+   /**
+@@ -1857,6 +1875,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+     const focusedTabId = this.focusedFieldData?.tabId;
+     const focusedFrameId = this.focusedFieldData?.frameId;
+     if (
++      this.dismissedByScroll ||
+       !overlayElement ||
+       !this.senderTabHasFocusedField(sender) ||
+       !this.focusedFieldData ||
+@@ -1902,7 +1921,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+ 
+     this.postMessageToPort(this.inlineMenuListPort, {
+       command: "updateAutofillInlineMenuPosition",
+-      styles: this.getInlineMenuListPosition(subFrameOffsets),
++      styles: this.getInlineMenuListPosition(subFrameOffsets, sender.tab.height),
+     });
+     this.startInlineMenuFadeIn$.next();
+   }
+@@ -1928,6 +1947,10 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+ 
+     if (!overlayElement || overlayElement === AutofillOverlayElement.List) {
+       this.isInlineMenuListVisible = isVisible ?? false;
++      if (forceUpdate && !this.isInlineMenuListVisible) {
++        this.showEmptyList = false;
++        this.emptyList = false;
++      }
+     }
+   }
+ 
+@@ -2031,7 +2054,10 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+    * Gets the position of the focused field and calculates the position
+    * of the inline menu list based on the focused field's position and dimensions.
+    */
+-  private getInlineMenuListPosition(subFrameOffsets: SubFrameOffsetData | null) {
++  private getInlineMenuListPosition(
++    subFrameOffsets: SubFrameOffsetData | null,
++    viewport = Infinity,
++  ) {
+     if (!this.focusedFieldData) {
+       return {};
+     }
+@@ -2066,10 +2092,12 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+     const list = {
+       top: Math.round(top + height + subFrameTopOffset),
+       left: Math.round(left + subFrameLeftOffset),
+-      height: 0,
++      height: this.listHeight,
+       width: Math.round(width),
+     };
++    this.listAnchor = { top: Math.floor(top + subFrameTopOffset), bottom: list.top, viewport };
+     this.inlineMenuPosition.list = list;
++    this.positionList();
+ 
+     return {
+       width: `${list.width}px`,
+@@ -2470,6 +2498,8 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+     }
+     this.cancelInlineMenuDelayedClose$.next(true);
+ 
++    this.dismissedByScroll = false;
++    this.setEmptyListIntent(isOpeningFullInlineMenu);
+     if (isOpeningFullInlineMenu) {
+       await this.updateInlineMenuPosition(sender, AutofillOverlayElement.Button);
+       await this.updateInlineMenuPosition(sender, AutofillOverlayElement.List);
+@@ -2652,6 +2682,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+    * Facilitates redirecting focus to the inline menu list.
+    */
+   private focusInlineMenuList() {
++    this.setEmptyListIntent(true);
+     this.postMessageToPort(this.inlineMenuListPort, { command: "focusAutofillInlineMenuList" });
+   }
+ 
+@@ -3271,23 +3302,63 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+     });
+   }
+ 
++  private resetList() {
++    this.emptyList = false;
++    this.inlineMenuPosition.list = null;
++    this.listHeight = 0;
++    this.listAnchor = undefined;
++  }
++
++  private positionList() {
++    const { list } = this.inlineMenuPosition;
++    if (!list?.height || !this.listAnchor) {
++      return;
++    }
++    const { top, bottom, viewport } = this.listAnchor;
++    const outerHeight = list.height + 2;
++    list.top = bottom + outerHeight > viewport && top >= outerHeight ? top - outerHeight : bottom;
++  }
++
+   /**
+    * Triggers an update in the inline menu list's height.
+    *
+    * @param message - Contains the dimensions of the inline menu list
+    */
+-  private updateInlineMenuListHeight(message: OverlayBackgroundExtensionMessage) {
+-    const parsedHeight = parseInt(String(message.styles?.height ?? ""), 10);
+-    if (this.inlineMenuPosition.list && parsedHeight > 0) {
+-      this.inlineMenuPosition.list.height = parsedHeight;
++  private updateInlineMenuListHeight(message: Pick<OverlayPortMessage, "emptyList" | "styles">) {
++    if (message.emptyList !== undefined) {
++      this.emptyList = message.emptyList;
++    }
++    const styles = { ...message.styles };
++    const height = Math.ceil(parseFloat(String(styles.height)));
++    const { list } = this.inlineMenuPosition;
++    if (height > 0) {
++      this.listHeight = height;
++    }
++    if (list && height > 0) {
++      list.height = height;
++      this.positionList();
++      styles.top = `${list.top}px`;
+     }
+ 
+     this.postMessageToPort(this.inlineMenuListPort, {
+       command: "updateAutofillInlineMenuPosition",
+-      styles: message.styles,
++      styles: {
++        ...styles,
++        visibility: this.emptyList && !this.showEmptyList ? "hidden" : "visible",
++      },
+     });
+   }
+ 
++  private setEmptyListIntent(explicit: boolean) {
++    if (this.showEmptyList === explicit) {
++      return;
++    }
++    this.showEmptyList = explicit;
++    if (this.emptyList) {
++      this.updateInlineMenuListHeight({});
++    }
++  }
++
+   /**
+    * Handles verifying whether the inline menu should be repositioned. This is used to
+    * guard against removing the inline menu when other frames trigger a resize event.
+@@ -3348,13 +3419,18 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+    *
+    * @param sender - The sender of the message
+    */
+-  private async triggerOverlayReposition(sender: chrome.runtime.MessageSender) {
++  private async triggerOverlayReposition(sender: chrome.runtime.MessageSender, dismiss = false) {
+     if (!this.checkShouldRepositionInlineMenu(sender)) {
+       return;
+     }
+ 
+     this.resetFocusedFieldSubFrameOffsets(sender);
+     this.cancelInlineMenuFadeInAndPositionUpdate();
++    if (dismiss) {
++      this.dismissedByScroll = true;
++      this.closeInlineMenu(sender, { forceCloseInlineMenu: true });
++      return;
++    }
+     this.toggleInlineMenuHidden({ isInlineMenuHidden: true }, sender).catch((error) =>
+       this.logService.error(error),
+     );
+@@ -3400,7 +3476,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+    * @param sender - The sender of the message
+    */
+   private repositionInlineMenu = async (sender: chrome.runtime.MessageSender) => {
+-    if (sender.tab === null || sender.tab === undefined) {
++    if (this.dismissedByScroll || !sender.tab) {
+       return;
+     }
+     this.cancelInlineMenuFadeInAndPositionUpdate();
+@@ -3625,6 +3701,9 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+   private storeOverlayPort(port: chrome.runtime.Port) {
+     if (port.name === AutofillOverlayPort.List) {
+       this.storeExpiredOverlayPort(this.inlineMenuListPort);
++      this.storeExpiredOverlayPort(this.inlineMenuListMessageConnectorPort);
++      this.inlineMenuListMessageConnectorPort = null;
++      this.resetList();
+       this.inlineMenuListPort = port;
+       return;
+     }
+@@ -3733,7 +3812,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+       handler = this.inlineMenuButtonPortMessageHandlers[command];
+     }
+ 
+-    if (port.name === AutofillOverlayPort.ListMessageConnector) {
++    if (port === this.inlineMenuListMessageConnectorPort) {
+       handler = this.inlineMenuListPortMessageHandlers[command];
+     }
+ 
+@@ -3756,7 +3835,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+   private handlePortOnDisconnect = (port: chrome.runtime.Port) => {
+     const updateVisibilityDefaults = { isVisible: false, forceUpdate: true };
+ 
+-    if (port.name === AutofillOverlayPort.List) {
++    if (port === this.inlineMenuListPort) {
+       this.inlineMenuListPort = null;
+       this.inlineMenuListMessageConnectorPort?.disconnect();
+       this.inlineMenuListMessageConnectorPort = null;
+@@ -3766,7 +3845,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+           port.sender,
+         );
+       }
+-      this.inlineMenuPosition.list = null;
++      this.resetList();
+     }
+ 
+     if (port.name === AutofillOverlayPort.Button) {
+diff --git a/apps/browser/src/autofill/browser/context-menu-clicked-handler.ts b/apps/browser/src/autofill/browser/context-menu-clicked-handler.ts
+index 57e596bfd8372a406d035f409c29c0096b58ba88..ca5349c974719131b61bb8ae589283c63db0c22a 100644
+--- a/apps/browser/src/autofill/browser/context-menu-clicked-handler.ts
++++ b/apps/browser/src/autofill/browser/context-menu-clicked-handler.ts
+@@ -325,12 +325,14 @@ export class ContextMenuClickedHandler {
+       // the event loop and expire the gesture token. Both IPC calls are dispatched in the
+       // same synchronous context; Chrome processes extension IPC in order, so setOptions
+       // is guaranteed to complete before open.
+-      void BrowserApi.setSidePanelOptions({
+-        path: "popup/index.html?uilocation=sidepanel#/autofill-triage",
+-        tabId: tab.id,
+-        enabled: true,
+-      });
+-      await BrowserApi.openSidePanel({ tabId: tab.id });
++      await Promise.all([
++        BrowserApi.setSidePanelOptions({
++          path: "popup/index.html?uilocation=sidepanel#/autofill-triage",
++          tabId: tab.id,
++          enabled: true,
++        }),
++        BrowserApi.openSidePanel({ tabId: tab.id }),
++      ]);
+     } else {
+       await BrowserPopupUtils.openPopout("popup/index.html#/autofill-triage", {
+         singleActionKey: AUTOFILL_TRIAGE_ID,
+@@ -340,7 +342,7 @@ export class ContextMenuClickedHandler {
+ 
+     const response = await this.collectAutofillTriage(tab.id!, info.frameId);
+     if (!response) {
+-      await BrowserApi.sendMessage("triageResultReady", { tabId: tab.id });
++      await BrowserApi.notify("triageResultReady", { tabId: tab.id });
+       return;
+     }
+ 
+@@ -365,7 +367,7 @@ export class ContextMenuClickedHandler {
+       browserInfo: this.getBrowserInfo(),
+     };
+ 
+-    await BrowserApi.sendMessage("triageResultReady", { tabId: tab.id });
++    await BrowserApi.notify("triageResultReady", { tabId: tab.id });
+   }
+ 
+   // ---------- webmapper ----------
+@@ -423,12 +425,14 @@ export class ContextMenuClickedHandler {
+       return;
+     }
+     if (BrowserApi.isSidePanelApiSupported) {
+-      void BrowserApi.setSidePanelOptions({
+-        path: "popup/index.html?uilocation=sidepanel#/autofill-triage?view=webmapper",
+-        tabId: tab.id,
+-        enabled: true,
+-      });
+-      await BrowserApi.openSidePanel({ tabId: tab.id });
++      await Promise.all([
++        BrowserApi.setSidePanelOptions({
++          path: "popup/index.html?uilocation=sidepanel#/autofill-triage?view=webmapper",
++          tabId: tab.id,
++          enabled: true,
++        }),
++        BrowserApi.openSidePanel({ tabId: tab.id }),
++      ]);
+     } else {
+       await BrowserPopupUtils.openPopout("popup/index.html#/autofill-triage?view=webmapper", {
+         singleActionKey: AUTOFILL_TRIAGE_ID,
+@@ -566,7 +570,7 @@ export class ContextMenuClickedHandler {
+     type: "success" | "error",
+     message: string,
+   ): Promise<void> {
+-    await BrowserApi.sendMessage("webmapperCaptureFeedback", { tabId, type, message });
++    await BrowserApi.notify("webmapperCaptureFeedback", { tabId, type, message });
+   }
+ 
+   private async isPasswordRepromptRequired(cipher: CipherView): Promise<boolean> {
+diff --git a/apps/browser/src/autofill/content/components/constants/styles.ts b/apps/browser/src/autofill/content/components/constants/styles.ts
+index 4eb4d0b042f02d96330980a690b20ae1505baaa1..881debf74c2902779ff5fdf85db3727afcdb3420 100644
+--- a/apps/browser/src/autofill/content/components/constants/styles.ts
++++ b/apps/browser/src/autofill/content/components/constants/styles.ts
+@@ -6,7 +6,7 @@ const lightTheme = {
+   transparent: {
+     hover: `rgb(0 0 0 / 0.02)`,
+   },
+-  shadow: `rgba(168 179 200)`,
++  shadow: `rgba(60 64 67 / 18%)`,
+   primary: {
+     100: `rgba(219, 229, 246)`,
+     300: `rgba(121, 161, 233)`,
+@@ -14,11 +14,11 @@ const lightTheme = {
+     700: `rgba(26, 65, 172)`,
+   },
+   secondary: {
+-    100: `rgba(230, 233, 239)`,
+-    300: `rgba(168, 179, 200)`,
+-    500: `rgba(90, 109, 145)`,
+-    600: `rgba(83, 99, 131)`,
+-    700: `rgba(63, 75, 99)`,
++    100: `#e8eaed`,
++    300: `#dadce0`,
++    500: `#70757a`,
++    600: `#5f6368`,
++    700: `#3c4043`,
+   },
+   success: {
+     100: `rgba(219, 229, 246)`,
+@@ -45,15 +45,15 @@ const lightTheme = {
+     accent: `rgba(44, 221, 223)`,
+   },
+   text: {
+-    main: `rgba(27, 32, 41)`,
+-    muted: `rgba(90, 109, 145)`,
++    main: `#202124`,
++    muted: `#5f6368`,
+     contrast: `rgba(255, 255, 255)`,
+     alt2: `rgba(255, 255, 255)`,
+     code: `rgba(192, 17, 118)`,
+   },
+   background: {
+-    DEFAULT: `rgba(255, 255, 255)`,
+-    alt: `rgba(243, 246, 249)`,
++    DEFAULT: `#ffffff`,
++    alt: `#f8f9fa`,
+     alt2: `rgba(23, 92, 219)`,
+     alt3: `rgba(26, 65, 172)`,
+     alt4: `rgba(2, 15, 102)`,
+@@ -75,11 +75,11 @@ const darkTheme = {
+     700: `rgba(170, 195, 239)`,
+   },
+   secondary: {
+-    100: `rgba(48, 57, 70)`,
+-    300: `rgba(82, 91, 106)`,
+-    500: `rgba(121, 128, 142)`,
+-    600: `rgba(143, 152, 166)`,
+-    700: `rgba(158, 167, 181)`,
++    100: `#3c4043`,
++    300: `#5f6368`,
++    500: `#9aa0a6`,
++    600: `#bdc1c6`,
++    700: `#dadce0`,
+   },
+   success: {
+     100: `rgba(11, 111, 21)`,
+@@ -106,15 +106,15 @@ const darkTheme = {
+     accent: `rgba(44, 221, 233)`,
+   },
+   text: {
+-    main: `rgba(243, 246, 249)`,
+-    muted: `rgba(136, 152, 181)`,
+-    contrast: `rgba(18 26 39)`,
++    main: `#e8eaed`,
++    muted: `#bdc1c6`,
++    contrast: `rgba(32 33 36)`,
+     alt2: `rgba(255, 255, 255)`,
+     code: `rgba(255, 143, 208)`,
+   },
+   background: {
+-    DEFAULT: `rgba(32, 39, 51)`,
+-    alt: `rgba(18, 26, 39)`,
++    DEFAULT: `#202124`,
++    alt: `#292a2d`,
+     alt2: `rgba(47, 52, 61)`,
+     alt3: `rgba(48, 57, 70)`,
+     alt4: `rgba(18, 26, 39)`,
+@@ -150,17 +150,17 @@ export const border = {
+ export const typography = {
+   body1: `
+     line-height: 24px;
+-    font-family: Inter, sans-serif;
++    font-family: system-ui, sans-serif;
+     font-size: 16px;
+   `,
+   body2: `
+     line-height: 20px;
+-    font-family: Inter, sans-serif;
++    font-family: system-ui, sans-serif;
+     font-size: 14px;
+   `,
+   helperMedium: `
+     line-height: 16px;
+-    font-family: Inter, sans-serif;
++    font-family: system-ui, sans-serif;
+     font-size: 12px;
+   `,
+ };
+diff --git a/apps/browser/src/autofill/content/components/inline-menu/action.ts b/apps/browser/src/autofill/content/components/inline-menu/action.ts
+index 50d39075214f50c5ace018b6a3d41d010360b328..851d77fab4276fb2759297b2fdafaedaa3813bd3 100644
+--- a/apps/browser/src/autofill/content/components/inline-menu/action.ts
++++ b/apps/browser/src/autofill/content/components/inline-menu/action.ts
+@@ -59,7 +59,7 @@ export function InlineMenuAction({
+           icon
+             ? html`
+                 <span class=${actionIconStyles}>
+-                  ${icon({ theme, color: themes[theme].primary["600"] })}
++                  ${icon({ theme, color: themes[theme].text.muted })}
+                 </span>
+               `
+             : nothing
+@@ -107,7 +107,7 @@ const actionButtonStyles = (theme: Theme) => css`
+   cursor: pointer;
+   text-align: left;
+   font-weight: 500;
+-  color: ${themes[theme].primary["600"]};
++  color: ${themes[theme].text.main};
+ 
+   :focus-visible {
+     outline: 2px solid ${themes[theme].primary["600"]};
+diff --git a/apps/browser/src/autofill/content/components/inline-menu/cipher-details.ts b/apps/browser/src/autofill/content/components/inline-menu/cipher-details.ts
+index 3017180416faf5b11453f382cdcc4030b4d98bf7..3bef9f6a01b36f5cd504a249eb22332b8ab80b5d 100644
+--- a/apps/browser/src/autofill/content/components/inline-menu/cipher-details.ts
++++ b/apps/browser/src/autofill/content/components/inline-menu/cipher-details.ts
+@@ -53,7 +53,9 @@ export function CipherDetails({ cipher, theme }: CipherDetailsProps) {
+     "";
+ 
+   return html`
+-    <div>
++    <div
++      class=${cipher.login?.username ? (cipher.login.hasPassword ? "login-label with-password" : "login-label") : nothing}
++    >
+       ${name}
+       ${
+         subtitle
+diff --git a/apps/browser/src/autofill/content/components/inline-menu/cipher-item.ts b/apps/browser/src/autofill/content/components/inline-menu/cipher-item.ts
+index 73064dcb060c2881a4befeb25eae281860037528..34531aa0cd77b57489b48136fa5312d49e122580 100644
+--- a/apps/browser/src/autofill/content/components/inline-menu/cipher-item.ts
++++ b/apps/browser/src/autofill/content/components/inline-menu/cipher-item.ts
+@@ -103,7 +103,7 @@ export function InlineMenuCipherItem({
+                   onPeriodElapsed: onTotpPeriodElapsed,
+                 })
+               : CipherIcon({
+-                  color: themes[theme].primary["600"],
++                  color: themes[theme].text.muted,
+                   size: `calc(${spacing["4"]} + ${spacing["2"]})`,
+                   theme,
+                   uri,
+@@ -132,7 +132,7 @@ export function InlineMenuCipherItem({
+           @click=${onViewCipher}
+           @keyup=${onViewKeyUp}
+         >
+-          ${ExternalLink({ theme, color: themes[theme].primary["600"] })}
++          ${ExternalLink({ theme, color: themes[theme].text.muted })}
+         </button>
+       </div>
+     </div>
+diff --git a/apps/browser/src/autofill/content/components/inline-menu/spec/cipher-details.spec.ts b/apps/browser/src/autofill/content/components/inline-menu/spec/cipher-details.spec.ts
+index e1be4b28db85e13ad90f8333f818c1dc87be02c2..f99bc55fc2fa11e6f459153d4480dc9f205d3b39 100644
+--- a/apps/browser/src/autofill/content/components/inline-menu/spec/cipher-details.spec.ts
++++ b/apps/browser/src/autofill/content/components/inline-menu/spec/cipher-details.spec.ts
+@@ -26,7 +26,7 @@ describe("CipherDetails", () => {
+       }),
+     );
+ 
+-    expect(values[SUBTITLE_SLOT]).toContain(mockLoginCiphers[0].login!.username);
++    expect(values[2]).toContain(mockLoginCiphers[0].login!.username);
+   });
+ 
+   it("renders card details as the subtitle", () => {
+@@ -37,7 +37,7 @@ describe("CipherDetails", () => {
+       }),
+     );
+ 
+-    expect(values[SUBTITLE_SLOT]).toContain(mockCardCiphers[0].card);
++    expect(values[2]).toContain(mockCardCiphers[0].card);
+   });
+ 
+   it("renders nothing for subtitle when none is available", () => {
+@@ -53,7 +53,7 @@ describe("CipherDetails", () => {
+       }),
+     );
+ 
+-    expect(values[SUBTITLE_SLOT]).toBe(nothing);
++    expect(values[2]).toBe(nothing);
+   });
+ 
+   describe("passkey", () => {
+diff --git a/apps/browser/src/autofill/content/components/notification/at-risk-password/container.ts b/apps/browser/src/autofill/content/components/notification/at-risk-password/container.ts
+index a3e48946c513ee180e58232e6ff8a782b2892072..71236a8feeb2f84c34d9c83d88f3f62e339c5233 100644
+--- a/apps/browser/src/autofill/content/components/notification/at-risk-password/container.ts
++++ b/apps/browser/src/autofill/content/components/notification/at-risk-password/container.ts
+@@ -1,18 +1,14 @@
+-import { css } from "@emotion/css";
+ import { html, nothing } from "lit";
+ 
+-import { Theme, ThemeTypes } from "@bitwarden/common/platform/enums";
++import { ThemeTypes } from "@bitwarden/common/platform/enums";
+ 
+ import {
+   AtRiskPasswordNotificationParams,
+   NotificationBarIframeInitData,
+ } from "../../../../notification/abstractions/notification-bar";
+ import { I18n } from "../../common-types";
+-import { themes, spacing } from "../../constants/styles";
+-import {
+-  NotificationHeader,
+-  componentClassPrefix as notificationHeaderClassPrefix,
+-} from "../header";
++import { NotificationHeader } from "../header";
++import { notificationSurface } from "../surface";
+ 
+ import { AtRiskNotificationBody } from "./body";
+ import { AtRiskNotificationFooter } from "./footer";
+@@ -45,7 +41,7 @@ export function AtRiskNotification({
+   );
+ 
+   return html`
+-    <div data-testid="${notificationTestId}" class=${atRiskNotificationContainerStyles(theme)}>
++    <div data-testid="${notificationTestId}" class=${notificationSurface(theme)}>
+       ${NotificationHeader({
+         handleCloseNotification,
+         i18n,
+@@ -68,19 +64,3 @@ export function AtRiskNotification({
+     </div>
+   `;
+ }
+-
+-const atRiskNotificationContainerStyles = (theme: Theme) => css`
+-  position: absolute;
+-  right: 20px;
+-  border: 1px solid ${themes[theme].secondary["300"]};
+-  border-radius: ${spacing["4"]};
+-  box-shadow: -2px 4px 6px 0px #0000001a;
+-  background-color: ${themes[theme].background.alt};
+-  width: 400px;
+-  overflow: hidden;
+-
+-  [class*="${notificationHeaderClassPrefix}-"] {
+-    border-radius: ${spacing["4"]} ${spacing["4"]} 0 0;
+-    border-bottom: 0.5px solid ${themes[theme].secondary["300"]};
+-  }
+-`;
+diff --git a/apps/browser/src/autofill/content/components/notification/at-risk-password/message.ts b/apps/browser/src/autofill/content/components/notification/at-risk-password/message.ts
+index 044bdcfb20e05cc2ee1e77d93a7f4a3e2e2f9e09..54355c28d285a8be56dea21cdfd1f0b23a97031e 100644
+--- a/apps/browser/src/autofill/content/components/notification/at-risk-password/message.ts
++++ b/apps/browser/src/autofill/content/components/notification/at-risk-password/message.ts
+@@ -31,7 +31,7 @@ const baseTextStyles = css`
+   text-align: left;
+   text-overflow: ellipsis;
+   line-height: 24px;
+-  font-family: Inter, sans-serif;
++  font-family: system-ui, sans-serif;
+   font-size: 16px;
+ `;
+ 
+diff --git a/apps/browser/src/autofill/content/components/notification/body.ts b/apps/browser/src/autofill/content/components/notification/body.ts
+index b1ce7cdba63bb6d1fea82eb7febb9d7da3a9b820..22dfbc4a163a982ac35f16f5b42909990529655b 100644
+--- a/apps/browser/src/autofill/content/components/notification/body.ts
++++ b/apps/browser/src/autofill/content/components/notification/body.ts
+@@ -54,7 +54,7 @@ const notificationBodyStyles = ({ isSafari, theme }: { isSafari: boolean; theme:
+   gap: ${spacing["1.5"]};
+   display: flex;
+   flex-flow: column;
+-  background-color: ${themes[theme].background.alt};
++  background-color: ${themes[theme].background.DEFAULT};
+   max-height: 123px;
+   overflow-x: hidden;
+   overflow-y: auto;
+diff --git a/apps/browser/src/autofill/content/components/notification/confirmation/container.ts b/apps/browser/src/autofill/content/components/notification/confirmation/container.ts
+index 000959d5e0d11f865cc6026abc46f35ff5d3168a..a884fbadaa2833cbb066e3b839daffcd4f50313e 100644
+--- a/apps/browser/src/autofill/content/components/notification/confirmation/container.ts
++++ b/apps/browser/src/autofill/content/components/notification/confirmation/container.ts
+@@ -1,7 +1,6 @@
+-import { css } from "@emotion/css";
+ import { html, nothing } from "lit";
+ 
+-import { Theme, ThemeTypes } from "@bitwarden/common/platform/enums";
++import { ThemeTypes } from "@bitwarden/common/platform/enums";
+ 
+ import {
+   NotificationBarIframeInitData,
+@@ -10,11 +9,8 @@ import {
+   NotificationTypes,
+ } from "../../../../notification/abstractions/notification-bar";
+ import { I18n } from "../../common-types";
+-import { themes, spacing } from "../../constants/styles";
+-import {
+-  NotificationHeader,
+-  componentClassPrefix as notificationHeaderClassPrefix,
+-} from "../header";
++import { NotificationHeader } from "../header";
++import { notificationSurface } from "../surface";
+ 
+ import { NotificationConfirmationBody } from "./body";
+ import { NotificationConfirmationFooter } from "./footer";
+@@ -72,7 +68,7 @@ export function NotificationConfirmationContainer({
+   }
+ 
+   return html`
+-    <div data-testid="${notificationTestId}" class=${notificationContainerStyles(theme)}>
++    <div data-testid="${notificationTestId}" class=${notificationSurface(theme)}>
+       ${NotificationHeader({
+         handleCloseNotification,
+         i18n,
+@@ -103,22 +99,6 @@ export function NotificationConfirmationContainer({
+   `;
+ }
+ 
+-const notificationContainerStyles = (theme: Theme) => css`
+-  position: absolute;
+-  right: 20px;
+-  border: 1px solid ${themes[theme].secondary["300"]};
+-  border-radius: ${spacing["4"]};
+-  box-shadow: -2px 4px 6px 0px #0000001a;
+-  background-color: ${themes[theme].background.alt};
+-  width: 400px;
+-  overflow: hidden;
+-
+-  [class*="${notificationHeaderClassPrefix}-"] {
+-    border-radius: ${spacing["4"]} ${spacing["4"]} 0 0;
+-    border-bottom: 0.5px solid ${themes[theme].secondary["300"]};
+-  }
+-`;
+-
+ function getConfirmationMessage(i18n: I18n, type?: NotificationType, error?: string) {
+   if (error) {
+     return i18n.saveFailureDetails;
+diff --git a/apps/browser/src/autofill/content/components/notification/confirmation/message.ts b/apps/browser/src/autofill/content/components/notification/confirmation/message.ts
+index 9efca74ca619a55b7950ef9867c496b59a9a6f69..5bdb8a40f81f19163b89ef26b6ede960fd006dec 100644
+--- a/apps/browser/src/autofill/content/components/notification/confirmation/message.ts
++++ b/apps/browser/src/autofill/content/components/notification/confirmation/message.ts
+@@ -93,7 +93,7 @@ const baseTextStyles = css`
+   text-align: left;
+   text-overflow: ellipsis;
+   line-height: 24px;
+-  font-family: Inter, sans-serif;
++  font-family: system-ui, sans-serif;
+   font-size: 16px;
+ `;
+ 
+diff --git a/apps/browser/src/autofill/content/components/notification/container.ts b/apps/browser/src/autofill/content/components/notification/container.ts
+index 3a70fbfedcd4c4bfc1c8e408c33c4dd948e56896..0e75263f7d462dafbae7915119f54932f119f102 100644
+--- a/apps/browser/src/autofill/content/components/notification/container.ts
++++ b/apps/browser/src/autofill/content/components/notification/container.ts
+@@ -1,7 +1,7 @@
+ import { css } from "@emotion/css";
+ import { html, nothing } from "lit";
+ 
+-import { Theme, ThemeTypes } from "@bitwarden/common/platform/enums";
++import { ThemeTypes } from "@bitwarden/common/platform/enums";
+ 
+ import {
+   NotificationBarIframeInitData,
+@@ -10,14 +10,12 @@ import {
+ } from "../../../notification/abstractions/notification-bar";
+ import { NotificationCipherData } from "../cipher/types";
+ import { CollectionView, FolderView, I18n, OrgView } from "../common-types";
+-import { themes, spacing } from "../constants/styles";
++import { spacing } from "../constants/styles";
+ 
+ import { NotificationBody, componentClassPrefix as notificationBodyClassPrefix } from "./body";
+ import { NotificationFooter } from "./footer";
+-import {
+-  NotificationHeader,
+-  componentClassPrefix as notificationHeaderClassPrefix,
+-} from "./header";
++import { NotificationHeader } from "./header";
++import { notificationSurface } from "./surface";
+ 
+ export type NotificationContainerProps = NotificationBarIframeInitData & {
+   handleCloseNotification: (e: Event) => void;
+@@ -55,7 +53,10 @@ export function NotificationContainer({
+   const showBody = type !== NotificationTypes.Unlock;
+ 
+   return html`
+-    <div data-testid="${notificationTestId}" class=${notificationContainerStyles(theme)}>
++    <div
++      data-testid="${notificationTestId}"
++      class="${notificationSurface(theme, true)} ${bodySpacing}"
++    >
+       ${NotificationHeader({
+         handleCloseNotification,
+         i18n,
+@@ -88,19 +89,7 @@ export function NotificationContainer({
+   `;
+ }
+ 
+-const notificationContainerStyles = (theme: Theme) => css`
+-  position: absolute;
+-  right: 20px;
+-  border: 1px solid ${themes[theme].secondary["300"]};
+-  border-radius: ${spacing["4"]};
+-  box-shadow: -2px 4px 6px 0px #0000001a;
+-  background-color: ${themes[theme].background.alt};
+-  width: 400px;
+-
+-  [class*="${notificationHeaderClassPrefix}-"] {
+-    border-radius: ${spacing["4"]} ${spacing["4"]} 0 0;
+-  }
+-
++const bodySpacing = css`
+   [class*="${notificationBodyClassPrefix}-"] {
+     margin: ${spacing["3"]} 0 0 ${spacing["3"]};
+     padding-right: ${spacing["3"]};
+diff --git a/apps/browser/src/autofill/content/components/notification/header-message.ts b/apps/browser/src/autofill/content/components/notification/header-message.ts
+index 2e51d82dd0726e803f9d0a39224ad25ff58a5710..4247b8166fdb57cc8472d18c740b158e15082c4b 100644
+--- a/apps/browser/src/autofill/content/components/notification/header-message.ts
++++ b/apps/browser/src/autofill/content/components/notification/header-message.ts
+@@ -19,7 +19,7 @@ const notificationHeaderMessageStyles = (theme: Theme) => css`
+   line-height: 28px;
+   white-space: nowrap;
+   color: ${themes[theme].text.main};
+-  font-family: Inter, sans-serif;
+-  font-size: 18px;
++  font-family: system-ui, sans-serif;
++  font-size: 16px;
+   font-weight: 500;
+ `;
+diff --git a/apps/browser/src/autofill/content/components/notification/surface.ts b/apps/browser/src/autofill/content/components/notification/surface.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..b4506fc5ea2c1a43df728e006a137a41508112d4
+--- /dev/null
++++ b/apps/browser/src/autofill/content/components/notification/surface.ts
+@@ -0,0 +1,25 @@
++import { css } from "@emotion/css";
++
++import { Theme } from "@bitwarden/common/platform/enums";
++
++import { themes } from "../constants/styles";
++
++import { componentClassPrefix } from "./header";
++
++export const notificationSurface = (theme: Theme, options = false) => css`
++  position: absolute;
++  right: 20px;
++  width: 400px;
++  overflow: ${options ? "visible" : "hidden"};
++  background: ${themes[theme].background.DEFAULT};
++  border: 1px solid ${themes[theme].secondary[100]};
++  border-radius: 16px;
++  box-shadow:
++    0 4px 14px rgb(15 10 28 / 16%),
++    0 1px 3px rgb(15 10 28 / 10%);
++
++  [class*="${componentClassPrefix}-"] {
++    border-radius: 16px 16px 0 0;
++    border-bottom: 1px solid ${themes[theme].secondary[100]};
++  }
++`;
+diff --git a/apps/browser/src/autofill/notification/bar.html b/apps/browser/src/autofill/notification/bar.html
+index 8934fe6a031cf1c920e51f2c1a7be5bd9f6b7b80..672881f0663a2fc23fab196d72864481d284facf 100644
+--- a/apps/browser/src/autofill/notification/bar.html
++++ b/apps/browser/src/autofill/notification/bar.html
+@@ -1,7 +1,7 @@
+ ﻿<!doctype html>
+ <html>
+   <head>
+-    <title>Bitwarden</title>
++    <title>Warden</title>
+     <meta charset="utf-8" />
+   </head>
+   <body></body>
+diff --git a/apps/browser/src/autofill/overlay/inline-menu/iframe-content/__snapshots__/autofill-inline-menu-iframe.service.spec.ts.snap b/apps/browser/src/autofill/overlay/inline-menu/iframe-content/__snapshots__/autofill-inline-menu-iframe.service.spec.ts.snap
+index 68f4447da1ed9d6c2b28c4fca465ff0d608817f4..309d5285eb9dfae5e66f5f80caa2f169e126c852 100644
+--- a/apps/browser/src/autofill/overlay/inline-menu/iframe-content/__snapshots__/autofill-inline-menu-iframe.service.spec.ts.snap
++++ b/apps/browser/src/autofill/overlay/inline-menu/iframe-content/__snapshots__/autofill-inline-menu-iframe.service.spec.ts.snap
+@@ -6,7 +6,7 @@ exports[`AutofillInlineMenuIframeService initMenuIframe sets up the iframe's att
+   credentialless=""
+   scrolling="no"
+   src="chrome-extension://id/overlay/menu.html"
+-  style="all: initial !important; position: fixed !important; display: block !important; z-index: 2147483647 !important; line-height: 0 !important; overflow: hidden !important; transition: opacity 125ms ease-out 0s !important; visibility: visible !important; clip-path: none !important; pointer-events: auto !important; margin: 0px !important; padding: 0px !important; color-scheme: normal !important; opacity: 0 !important; height: 0px;"
++  style="all: initial !important; position: fixed !important; display: block !important; z-index: 2147483647 !important; line-height: 0 !important; overflow: hidden !important; transition: none !important; visibility: visible !important; clip-path: none !important; pointer-events: auto !important; margin: 0px !important; padding: 0px !important; color-scheme: normal !important; opacity: 0 !important; height: 0px;"
+   tabindex="-1"
+   title="title"
+ />
+diff --git a/apps/browser/src/autofill/overlay/inline-menu/iframe-content/autofill-inline-menu-iframe.service.spec.ts b/apps/browser/src/autofill/overlay/inline-menu/iframe-content/autofill-inline-menu-iframe.service.spec.ts
+index 11df918f56c731a71c9f56ab912679fd5a473f94..704571c39c84e8b05c5924d58d2cacd9a38ea5e7 100644
+--- a/apps/browser/src/autofill/overlay/inline-menu/iframe-content/autofill-inline-menu-iframe.service.spec.ts
++++ b/apps/browser/src/autofill/overlay/inline-menu/iframe-content/autofill-inline-menu-iframe.service.spec.ts
+@@ -638,9 +638,7 @@ describe("AutofillInlineMenuIframeService", () => {
+         );
+ 
+         jest.advanceTimersByTime(100);
+-        expect(autofillInlineMenuIframeService["iframe"].style.transition).toBe(
+-          "opacity 125ms ease-out 0s",
+-        );
++        expect(autofillInlineMenuIframeService["iframe"].style.transition).toBe("none");
+         expect(sendExtensionMessageSpy).toHaveBeenCalledWith("closeAutofillInlineMenu", {
+           forceCloseInlineMenu: true,
+         });
+@@ -654,9 +652,7 @@ describe("AutofillInlineMenuIframeService", () => {
+ 
+         expect(portSpy.disconnect).toHaveBeenCalled();
+         expect(autofillInlineMenuIframeService["port"]).toBeNull();
+-        expect(autofillInlineMenuIframeService["iframe"].style.transition).toBe(
+-          "opacity 125ms ease-out 0s",
+-        );
++        expect(autofillInlineMenuIframeService["iframe"].style.transition).toBe("none");
+         expect(sendExtensionMessageSpy).toHaveBeenCalledWith("closeAutofillInlineMenu", {
+           forceCloseInlineMenu: true,
+         });
+diff --git a/apps/browser/src/autofill/overlay/inline-menu/iframe-content/autofill-inline-menu-iframe.service.ts b/apps/browser/src/autofill/overlay/inline-menu/iframe-content/autofill-inline-menu-iframe.service.ts
+index 815147cf16ef8b203e1110f5e86978fef92865b1..a901448e88dd5e530d3ad4b6d189ac94f7a19c1b 100644
+--- a/apps/browser/src/autofill/overlay/inline-menu/iframe-content/autofill-inline-menu-iframe.service.ts
++++ b/apps/browser/src/autofill/overlay/inline-menu/iframe-content/autofill-inline-menu-iframe.service.ts
+@@ -25,7 +25,7 @@ export class AutofillInlineMenuIframeService implements AutofillInlineMenuIframe
+   private delayedCloseTimeout: number | NodeJS.Timeout | null = null;
+   private fadeInTimeout: number | NodeJS.Timeout | null = null;
+   private showAnimations: boolean = true;
+-  private readonly fadeInOpacityTransition = "opacity 125ms ease-out 0s";
++  private readonly fadeInOpacityTransition = "none";
+   private readonly fadeOutOpacityTransition = "opacity 65ms ease-out 0s";
+   private iframeStyles: Partial<CSSStyleDeclaration> = {
+     all: "initial",
+@@ -160,7 +160,11 @@ export class AutofillInlineMenuIframeService implements AutofillInlineMenuIframe
+ 
+     this.ariaAlertTimeout = globalThis.setTimeout(async () => {
+       const isFieldFocused = await this.sendExtensionMessage("checkIsFieldCurrentlyFocused");
+-      if ((isFieldFocused || triggeredByUser) && this.ariaAlertElement) {
++      if (
++        (isFieldFocused || triggeredByUser) &&
++        this.ariaAlertElement &&
++        this.iframe.style.visibility !== "hidden"
++      ) {
+         this.shadow.appendChild(this.ariaAlertElement);
+       }
+       this.ariaAlertTimeout = null;
+@@ -292,7 +296,7 @@ export class AutofillInlineMenuIframeService implements AutofillInlineMenuIframe
+       this.iframe.getBoundingClientRect(),
+     );
+ 
+-    if (!elementHeightCompletelyInViewport) {
++    if (this.iframe.style.visibility !== "hidden" && !elementHeightCompletelyInViewport) {
+       this.forceCloseInlineMenu();
+       return;
+     }
+diff --git a/apps/browser/src/autofill/overlay/inline-menu/iframe-content/autofill-inline-menu-list-iframe.ts b/apps/browser/src/autofill/overlay/inline-menu/iframe-content/autofill-inline-menu-list-iframe.ts
+index a23faa37473c5a84360f7cefc23cfc4efcd467fa..0e94778737e401becd287c1fc2527b8317d6145d 100644
+--- a/apps/browser/src/autofill/overlay/inline-menu/iframe-content/autofill-inline-menu-list-iframe.ts
++++ b/apps/browser/src/autofill/overlay/inline-menu/iframe-content/autofill-inline-menu-list-iframe.ts
+@@ -9,13 +9,14 @@ export class AutofillInlineMenuListIframe extends AutofillInlineMenuIframeElemen
+       AutofillOverlayPort.List,
+       {
+         height: "0px",
++        visibility: "hidden",
+         minWidth: "260px",
+         maxHeight: "180px",
+-        boxShadow: "rgba(0, 0, 0, 0.1) 2px 4px 6px 0px",
+-        borderRadius: "4px",
++        boxShadow: "0 4px 12px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.12)",
++        borderRadius: "12px",
+         borderWidth: "1px",
+         borderStyle: "solid",
+-        borderColor: "rgb(206, 212, 220)",
++        borderColor: "rgba(128, 134, 139, 0.35)",
+       },
+       chrome.i18n.getMessage("bitwardenVault"),
+     );
+diff --git a/apps/browser/src/autofill/overlay/inline-menu/pages/button/autofill-inline-menu-button.ts b/apps/browser/src/autofill/overlay/inline-menu/pages/button/autofill-inline-menu-button.ts
+index 4795f9810ebcbdf212c5c0357aa6e94780af14de..68ddb599fe8b534c9e7b584b15855b6f15c8b751 100644
+--- a/apps/browser/src/autofill/overlay/inline-menu/pages/button/autofill-inline-menu-button.ts
++++ b/apps/browser/src/autofill/overlay/inline-menu/pages/button/autofill-inline-menu-button.ts
+@@ -4,7 +4,7 @@ import { AuthenticationStatus } from "@bitwarden/common/auth/enums/authenticatio
+ import { EVENTS } from "@bitwarden/common/autofill/constants";
+ 
+ import { buildSvgDomElement } from "../../../../utils";
+-import { logoIcon, logoLockedIcon } from "../../../../utils/svg-icons";
++import { logoIcon, logoLockedIcon } from "./warden-icons";
+ import {
+   InitAutofillInlineMenuButtonMessage,
+   AutofillInlineMenuButtonWindowMessageHandlers,
+diff --git a/apps/browser/src/autofill/overlay/inline-menu/pages/button/button.html b/apps/browser/src/autofill/overlay/inline-menu/pages/button/button.html
+index 0103472b3c021724f05276f3c865c07ef4d5d29a..fc452b04856be495e40f71ad4b25a5eca98d7f90 100644
+--- a/apps/browser/src/autofill/overlay/inline-menu/pages/button/button.html
++++ b/apps/browser/src/autofill/overlay/inline-menu/pages/button/button.html
+@@ -1,7 +1,7 @@
+ <!doctype html>
+ <html lang="en">
+   <head>
+-    <title>Bitwarden inline menu button</title>
++    <title>Warden inline menu button</title>
+     <meta charset="utf-8" />
+     <meta name="viewport" content="width=device-width,initial-scale=1" />
+   </head>
+diff --git a/apps/browser/src/autofill/overlay/inline-menu/pages/list/__snapshots__/autofill-inline-menu-list.spec.ts.snap b/apps/browser/src/autofill/overlay/inline-menu/pages/list/__snapshots__/autofill-inline-menu-list.spec.ts.snap
+index f77f5857696b9490fbfc03d5970addbccfd4c46a..a8590b08fa39c62e3c4923e67a8f1737094f475d 100644
+--- a/apps/browser/src/autofill/overlay/inline-menu/pages/list/__snapshots__/autofill-inline-menu-list.spec.ts.snap
++++ b/apps/browser/src/autofill/overlay/inline-menu/pages/list/__snapshots__/autofill-inline-menu-list.spec.ts.snap
+@@ -305,7 +305,7 @@ exports[`AutofillInlineMenuList initAutofillInlineMenuList the list of ciphers f
+             style="background-image: url("https://jest-testing-website.com/image.png");"
+           />
+           <span
+-            class="cipher-details"
++            class="cipher-details login-label"
+           >
+             <span
+               class="cipher-name"
+@@ -368,7 +368,7 @@ exports[`AutofillInlineMenuList initAutofillInlineMenuList the list of ciphers f
+             class="cipher-icon bwi bw-icon"
+           />
+           <span
+-            class="cipher-details"
++            class="cipher-details login-label"
+           >
+             <span
+               class="cipher-name"
+@@ -496,7 +496,7 @@ exports[`AutofillInlineMenuList initAutofillInlineMenuList the list of ciphers f
+             </svg>
+           </span>
+           <span
+-            class="cipher-details"
++            class="cipher-details login-label"
+           >
+             <span
+               class="cipher-name"
+@@ -560,7 +560,7 @@ exports[`AutofillInlineMenuList initAutofillInlineMenuList the list of ciphers f
+             style="background-image: url("https://jest-testing-website.com/image.png");"
+           />
+           <span
+-            class="cipher-details"
++            class="cipher-details login-label"
+           >
+             <span
+               class="cipher-name"
+@@ -624,7 +624,7 @@ exports[`AutofillInlineMenuList initAutofillInlineMenuList the list of ciphers f
+             style="background-image: url("https://jest-testing-website.com/image.png");"
+           />
+           <span
+-            class="cipher-details"
++            class="cipher-details login-label"
+           >
+             <span
+               class="cipher-name"
+@@ -670,6 +670,19 @@ exports[`AutofillInlineMenuList initAutofillInlineMenuList the list of ciphers f
+       </div>
+     </li>
+   </ul>
++  <button
++    class="vault-button"
++    tabindex="-1"
++    type="button"
++  >
++    <img
++      alt=""
++      height="18"
++      src="../images/icon38.png"
++      width="18"
++    />
++    Warden
++  </button>
+ </div>
+ `;
+ 
+@@ -817,7 +830,7 @@ exports[`AutofillInlineMenuList initAutofillInlineMenuList the list of ciphers f
+             style="background-image: url("https://jest-testing-website.com/image.png");"
+           />
+           <span
+-            class="cipher-details"
++            class="cipher-details login-label"
+           >
+             <span
+               class="cipher-name"
+@@ -880,7 +893,7 @@ exports[`AutofillInlineMenuList initAutofillInlineMenuList the list of ciphers f
+             class="cipher-icon bwi bw-icon"
+           />
+           <span
+-            class="cipher-details"
++            class="cipher-details login-label"
+           >
+             <span
+               class="cipher-name"
+@@ -1008,7 +1021,7 @@ exports[`AutofillInlineMenuList initAutofillInlineMenuList the list of ciphers f
+             </svg>
+           </span>
+           <span
+-            class="cipher-details"
++            class="cipher-details login-label"
+           >
+             <span
+               class="cipher-name"
+@@ -1072,7 +1085,7 @@ exports[`AutofillInlineMenuList initAutofillInlineMenuList the list of ciphers f
+             style="background-image: url("https://jest-testing-website.com/image.png");"
+           />
+           <span
+-            class="cipher-details"
++            class="cipher-details login-label"
+           >
+             <span
+               class="cipher-name"
+@@ -1136,7 +1149,7 @@ exports[`AutofillInlineMenuList initAutofillInlineMenuList the list of ciphers f
+             style="background-image: url("https://jest-testing-website.com/image.png");"
+           />
+           <span
+-            class="cipher-details"
++            class="cipher-details login-label"
+           >
+             <span
+               class="cipher-name"
+@@ -1182,6 +1195,19 @@ exports[`AutofillInlineMenuList initAutofillInlineMenuList the list of ciphers f
+       </div>
+     </li>
+   </ul>
++  <button
++    class="vault-button"
++    tabindex="-1"
++    type="button"
++  >
++    <img
++      alt=""
++      height="18"
++      src="../images/icon38.png"
++      width="18"
++    />
++    Warden
++  </button>
+ </div>
+ `;
+ 
+@@ -1212,7 +1238,7 @@ exports[`AutofillInlineMenuList initAutofillInlineMenuList the list of ciphers f
+             style="background-image: url("https://jest-testing-website.com/image.png");"
+           />
+           <span
+-            class="cipher-details"
++            class="cipher-details login-label"
+           >
+             <span
+               class="cipher-name"
+@@ -1275,7 +1301,7 @@ exports[`AutofillInlineMenuList initAutofillInlineMenuList the list of ciphers f
+             class="cipher-icon bwi bw-icon"
+           />
+           <span
+-            class="cipher-details"
++            class="cipher-details login-label"
+           >
+             <span
+               class="cipher-name"
+@@ -1403,7 +1429,7 @@ exports[`AutofillInlineMenuList initAutofillInlineMenuList the list of ciphers f
+             </svg>
+           </span>
+           <span
+-            class="cipher-details"
++            class="cipher-details login-label"
+           >
+             <span
+               class="cipher-name"
+@@ -1467,7 +1493,7 @@ exports[`AutofillInlineMenuList initAutofillInlineMenuList the list of ciphers f
+             style="background-image: url("https://jest-testing-website.com/image.png");"
+           />
+           <span
+-            class="cipher-details"
++            class="cipher-details login-label"
+           >
+             <span
+               class="cipher-name"
+@@ -1531,7 +1557,7 @@ exports[`AutofillInlineMenuList initAutofillInlineMenuList the list of ciphers f
+             style="background-image: url("https://jest-testing-website.com/image.png");"
+           />
+           <span
+-            class="cipher-details"
++            class="cipher-details login-label"
+           >
+             <span
+               class="cipher-name"
+@@ -1577,6 +1603,19 @@ exports[`AutofillInlineMenuList initAutofillInlineMenuList the list of ciphers f
+       </div>
+     </li>
+   </ul>
++  <button
++    class="vault-button"
++    tabindex="-1"
++    type="button"
++  >
++    <img
++      alt=""
++      height="18"
++      src="../images/icon38.png"
++      width="18"
++    />
++    Warden
++  </button>
+ </div>
+ `;
+ 
+@@ -1856,7 +1895,7 @@ exports[`AutofillInlineMenuList initAutofillInlineMenuList the list of ciphers f
+             style="background-image: url("https://jest-testing-website.com/image.png");"
+           />
+           <span
+-            class="cipher-details"
++            class="cipher-details login-label"
+           >
+             <span
+               class="cipher-name"
+@@ -1920,7 +1959,7 @@ exports[`AutofillInlineMenuList initAutofillInlineMenuList the list of ciphers f
+             style="background-image: url("https://jest-testing-website.com/image.png");"
+           />
+           <span
+-            class="cipher-details"
++            class="cipher-details login-label"
+           >
+             <span
+               class="cipher-name"
+@@ -1984,7 +2023,7 @@ exports[`AutofillInlineMenuList initAutofillInlineMenuList the list of ciphers f
+             style="background-image: url("https://jest-testing-website.com/image.png");"
+           />
+           <span
+-            class="cipher-details"
++            class="cipher-details login-label"
+           >
+             <span
+               class="cipher-name"
+@@ -2030,6 +2069,19 @@ exports[`AutofillInlineMenuList initAutofillInlineMenuList the list of ciphers f
+       </div>
+     </li>
+   </ul>
++  <button
++    class="vault-button"
++    tabindex="-1"
++    type="button"
++  >
++    <img
++      alt=""
++      height="18"
++      src="../images/icon38.png"
++      width="18"
++    />
++    Warden
++  </button>
+ </div>
+ `;
+ 
+diff --git a/apps/browser/src/autofill/overlay/inline-menu/pages/list/autofill-inline-menu-list.spec.ts b/apps/browser/src/autofill/overlay/inline-menu/pages/list/autofill-inline-menu-list.spec.ts
+index 52be90b91f4116f4df63dc50ad48e1e1032d1ca9..04b90f4cb4b5a00d7c6174052df26b315bea222c 100644
+--- a/apps/browser/src/autofill/overlay/inline-menu/pages/list/autofill-inline-menu-list.spec.ts
++++ b/apps/browser/src/autofill/overlay/inline-menu/pages/list/autofill-inline-menu-list.spec.ts
+@@ -75,6 +75,58 @@ describe("AutofillInlineMenuList", () => {
+   });
+ 
+   describe("initAutofillInlineMenuList", () => {
++    it.each([false, true])(
++      "reports empty after code filtering and restores late matches with Lit %s",
++      async (useLitComponents) => {
++        const item = createAutofillOverlayCipherDataMock(1);
++        const noCode = { ...item, login: { ...item.login, totpField: true, totp: "" } };
++        const send = jest.spyOn(autofillInlineMenuList as any, "postMessageToParent");
++        postWindowMessage(
++          createInitAutofillInlineMenuListMessageMock({
++            portKey,
++            useLitComponents,
++            ciphers: [noCode],
++          }),
++        );
++        await flushPromises();
++        expect(send).toHaveBeenCalledWith({
++          command: "updateAutofillInlineMenuListHeight",
++          emptyList: true,
++        });
++        autofillInlineMenuList["updateListItems"]({ ciphers: [item] });
++        expect(send).toHaveBeenCalledWith({
++          command: "updateAutofillInlineMenuListHeight",
++          emptyList: false,
++        });
++      },
++    );
++
++    it.each([false, true])(
++      "keeps vault actions separate from filling with Lit %s",
++      async (useLitComponents) => {
++        postWindowMessage(
++          createInitAutofillInlineMenuListMessageMock({
++            portKey,
++            useLitComponents,
++            ciphers: [createAutofillOverlayCipherDataMock(1)],
++          }),
++        );
++        await flushPromises();
++        const button =
++          autofillInlineMenuList["inlineMenuListContainer"].querySelector<HTMLButtonElement>(
++            ".vault-button",
++          )!;
++        expect(button.textContent).toBe("Warden");
++        expect(button.querySelector("img")?.getAttribute("src")).toBe("../images/icon38.png");
++        const send = jest.spyOn(autofillInlineMenuList as any, "postMessageToParent");
++        jest.spyOn(EventSecurity, "isEventTrusted").mockReturnValueOnce(false);
++        button.click();
++        expect(send).not.toHaveBeenCalled();
++        button.click();
++        expect(send).toHaveBeenCalledWith({ command: "openInlineVault" });
++      },
++    );
++
+     it("adds the no-animations class to the container when showAnimations is false", async () => {
+       postWindowMessage(
+         createInitAutofillInlineMenuListMessageMock({
+@@ -1105,8 +1157,15 @@ describe("AutofillInlineMenuList", () => {
+           const firstFillCipherElement = fillCipherElements[0];
+           jest.spyOn(firstFillCipherElement as HTMLElement, "focus");
+ 
++          const footer =
++            autofillInlineMenuList["inlineMenuListContainer"].querySelector<HTMLButtonElement>(
++              ".vault-button",
++            )!;
++          jest.spyOn(footer, "focus");
+           lastFillCipherElement.dispatchEvent(new KeyboardEvent("keyup", { code: "ArrowDown" }));
+ 
++          expect(footer.focus).toHaveBeenCalled();
++          footer.dispatchEvent(new KeyboardEvent("keyup", { code: "ArrowDown" }));
+           expect((firstFillCipherElement as HTMLElement).focus).toHaveBeenCalled();
+         });
+ 
+@@ -1153,8 +1212,15 @@ describe("AutofillInlineMenuList", () => {
+           const lastFillCipherElement = fillCipherElements[fillCipherElements.length - 1];
+           jest.spyOn(lastFillCipherElement as HTMLElement, "focus");
+ 
++          const footer =
++            autofillInlineMenuList["inlineMenuListContainer"].querySelector<HTMLButtonElement>(
++              ".vault-button",
++            )!;
++          jest.spyOn(footer, "focus");
+           firstFillCipherElement.dispatchEvent(new KeyboardEvent("keyup", { code: "ArrowUp" }));
+ 
++          expect(footer.focus).toHaveBeenCalled();
++          footer.dispatchEvent(new KeyboardEvent("keyup", { code: "ArrowUp" }));
+           expect((lastFillCipherElement as HTMLElement).focus).toHaveBeenCalled();
+         });
+ 
+@@ -1510,8 +1576,15 @@ describe("AutofillInlineMenuList", () => {
+           const fillCipherButton = cipherContainerElements[1].querySelector(".fill-cipher-button");
+           jest.spyOn(fillCipherButton as HTMLElement, "focus");
+ 
++          const footer =
++            autofillInlineMenuList["inlineMenuListContainer"].querySelector<HTMLButtonElement>(
++              ".vault-button",
++            )!;
++          jest.spyOn(footer, "focus");
+           viewCipherButton.dispatchEvent(new KeyboardEvent("keyup", { code: "ArrowDown" }));
+ 
++          expect(footer.focus).toHaveBeenCalled();
++          footer.dispatchEvent(new KeyboardEvent("keyup", { code: "ArrowDown" }));
+           expect((fillCipherButton as HTMLElement).focus).toHaveBeenCalled();
+         });
+ 
+diff --git a/apps/browser/src/autofill/overlay/inline-menu/pages/list/autofill-inline-menu-list.ts b/apps/browser/src/autofill/overlay/inline-menu/pages/list/autofill-inline-menu-list.ts
+index ecd976c2d57cdd1c87d784de745611bd6675c166..6405cc42b4995852863439901e25cb57758fa8b6 100644
+--- a/apps/browser/src/autofill/overlay/inline-menu/pages/list/autofill-inline-menu-list.ts
++++ b/apps/browser/src/autofill/overlay/inline-menu/pages/list/autofill-inline-menu-list.ts
+@@ -49,6 +49,7 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
+   /** Non-null asserted. Set in initAutofillInlineMenuList before any read. */
+   private passwordGeneratorContainer!: HTMLDivElement;
+   private resizeObserver: ResizeObserver;
++  private emptyList = false;
+   private eventHandlersMemo: { [key: string]: EventListener } = {};
+   private ciphers: InlineMenuCipherData[] = [];
+   /** Non-null asserted. Set in buildInlineMenuList before any read. */
+@@ -664,7 +665,7 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
+     this.ciphers = this.getFilteredCiphersForTotpField(ciphers);
+     this.currentCipherIndex = 0;
+     this.showInlineMenuAccountCreation = showInlineMenuAccountCreation;
+-    this.resetInlineMenuContainer();
++    this.resetInlineMenuContainer(!this.ciphers.length);
+ 
+     if (!this.ciphers?.length) {
+       this.buildNoResultsInlineMenuList();
+@@ -688,6 +689,7 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
+     this.toggleScrollClass();
+ 
+     if (!this.showInlineMenuAccountCreation) {
++      this.appendVaultButton();
+       return;
+     }
+ 
+@@ -697,6 +699,40 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
+     this.newItemButtonElement!.addEventListener(EVENTS.KEYUP, this.handleNewItemButtonKeyUpEvent);
+   }
+ 
++  private get showVaultButton() {
++    return (
++      !this.showInlineMenuAccountCreation &&
++      this.ciphers.some(
++        ({ type, login }) =>
++          type === CipherType.Login && login && !login.passkey && !login.totpField,
++      )
++    );
++  }
++
++  private appendVaultButton() {
++    if (!this.showVaultButton || this.newItemButtonElement) {
++      return;
++    }
++    const button = document.createElement("button");
++    button.type = "button";
++    button.tabIndex = -1;
++    button.className = "vault-button";
++    button.textContent = "Warden";
++    const logo = document.createElement("img");
++    logo.src = "../images/icon38.png";
++    logo.width = logo.height = 18;
++    logo.alt = "";
++    button.prepend(logo);
++    button.addEventListener(EVENTS.CLICK, (event) => {
++      if (EventSecurity.isEventTrusted(event)) {
++        this.postMessageToParent({ command: "openInlineVault" });
++      }
++    });
++    button.addEventListener(EVENTS.KEYUP, this.handleNewItemButtonKeyUpEvent);
++    this.inlineMenuListContainer.appendChild(button);
++    this.newItemButtonElement = button;
++  }
++
+   private renderLitCipherList() {
+     this.renderLit(
+       InlineMenuCipherList({
+@@ -721,15 +757,20 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
+             inlineMenuCipherId: cipher.id,
+           }),
+         onTotpPeriodElapsed: () => this.postMessageToParent({ command: "refreshOverlayCiphers" }),
+-        onListEdgeReached: this.showInlineMenuAccountCreation
+-          ? () => this.newItemButtonElement?.focus()
+-          : undefined,
++        onListEdgeReached:
++          this.showInlineMenuAccountCreation || this.showVaultButton
++            ? () => this.newItemButtonElement?.focus()
++            : undefined,
+         newItem: this.showInlineMenuAccountCreation
+           ? this.buildNewItemActionProps(true)
+           : undefined,
+       }),
+     );
+     this.setupLitCipherListScrollListeners();
++    if (this.showVaultButton) {
++      this.appendVaultButton();
++      return;
++    }
+     this.newItemButtonElement = this.showInlineMenuAccountCreation
+       ? (this.litHost?.querySelector<HTMLButtonElement>(
+           "[data-testid='inline-menu-new-item-button']",
+@@ -804,7 +845,11 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
+    * Clears and resets the inline menu list container.
+    * Disconnect Lit first so ref cleanups run before the host
+    */
+-  private resetInlineMenuContainer() {
++  private resetInlineMenuContainer(emptyList = false) {
++    if (this.emptyList !== emptyList) {
++      this.emptyList = emptyList;
++      this.postMessageToParent({ command: "updateAutofillInlineMenuListHeight", emptyList });
++    }
+     if (this.inlineMenuListContainer) {
+       if (this.litCipherListScrollElement) {
+         this.litCipherListScrollElement.removeEventListener(
+@@ -1385,27 +1430,10 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
+       return;
+     }
+ 
+-    if (this.useLitComponents) {
+-      const fillButtons =
+-        this.inlineMenuListContainer.querySelectorAll<HTMLElement>("[data-fill-cipher]");
+-      const target =
+-        event.code === "ArrowDown" ? fillButtons[0] : fillButtons[fillButtons.length - 1];
+-      target?.focus();
+-      return;
+-    }
+-
+-    if (event.code === "ArrowDown") {
+-      const firstFillButton = this.ciphersList.firstElementChild?.querySelector(
+-        ".fill-cipher-button",
+-      ) as HTMLButtonElement;
+-      firstFillButton?.focus();
+-      return;
+-    }
+-
+-    const lastFillButton = this.ciphersList.lastElementChild?.querySelector(
+-      ".fill-cipher-button",
+-    ) as HTMLButtonElement;
+-    lastFillButton?.focus();
++    const buttons = this.inlineMenuListContainer.querySelectorAll<HTMLElement>(
++      "[data-fill-cipher], .fill-cipher-button",
++    );
++    buttons[event.code === "ArrowDown" ? 0 : buttons.length - 1]?.focus();
+   };
+ 
+   /**
+@@ -1577,7 +1605,7 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
+       }
+     }
+ 
+-    if (!cipher.icon?.icon) {
++    if (!cipher.icon?.icon || cipher.icon.icon === "bwi-globe") {
+       cipherIcon.append(buildSvgDomElement(globeIcon));
+       return cipherIcon;
+     }
+@@ -1623,6 +1651,10 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
+     if (cipher.login?.totpField && cipher.login?.totp) {
+       return this.buildTotpElement(cipher.login?.totp, cipher.login?.username, cipher.reprompt);
+     }
++    if (cipher.type === CipherType.Login && cipher.login?.username) {
++      cipherDetailsElement.classList.add("login-label");
++      cipherDetailsElement.classList.toggle("with-password", !!cipher.login.hasPassword);
++    }
+     const subTitleText = this.getSubTitleText(cipher);
+     const cipherSubtitleElement = this.buildCipherSubtitleElement(subTitleText);
+     if (cipherSubtitleElement) {
+diff --git a/apps/browser/src/autofill/overlay/inline-menu/pages/list/bootstrap-autofill-inline-menu-list.ts b/apps/browser/src/autofill/overlay/inline-menu/pages/list/bootstrap-autofill-inline-menu-list.ts
+index b46b208b0843bf34bc20a91f1b07f8f5bd819c4f..4b112b0feb244b8202f79cc371253b897b1a8f6f 100644
+--- a/apps/browser/src/autofill/overlay/inline-menu/pages/list/bootstrap-autofill-inline-menu-list.ts
++++ b/apps/browser/src/autofill/overlay/inline-menu/pages/list/bootstrap-autofill-inline-menu-list.ts
+@@ -2,9 +2,8 @@ import { AutofillOverlayElement } from "../../../../enums/autofill-overlay.enum"
+ 
+ import { AutofillInlineMenuList } from "./autofill-inline-menu-list";
+ 
+-// FIXME: Remove when updating file. Eslint update
+-// eslint-disable-next-line @typescript-eslint/no-require-imports
+-require("./list.scss");
++import "./list.scss";
++import "./suggestions.scss";
+ 
+ (function () {
+   globalThis.customElements.define(AutofillOverlayElement.List, AutofillInlineMenuList);
+diff --git a/apps/browser/src/autofill/overlay/inline-menu/pages/list/list.html b/apps/browser/src/autofill/overlay/inline-menu/pages/list/list.html
+index 3edd26f7a50cfa8b0ac3183bae5ff7035d0a4635..42d08af65747f1fb83a1b9d7c12fa25f1d5ccd91 100644
+--- a/apps/browser/src/autofill/overlay/inline-menu/pages/list/list.html
++++ b/apps/browser/src/autofill/overlay/inline-menu/pages/list/list.html
+@@ -1,7 +1,7 @@
+ <!doctype html>
+ <html lang="en">
+   <head>
+-    <title>Bitwarden vault</title>
++    <title>Warden vault</title>
+     <meta charset="utf-8" />
+     <meta name="viewport" content="width=device-width,initial-scale=1" />
+     <meta name="color-scheme" content="normal" />
+diff --git a/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/autofill-inline-menu-container.spec.ts b/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/autofill-inline-menu-container.spec.ts
+index e0a6e626b3c10a162258ae9b49fdbc21efed374d..5a65e6ef45d9f7bf17aaf3c49e54afd324d59fb5 100644
+--- a/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/autofill-inline-menu-container.spec.ts
++++ b/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/autofill-inline-menu-container.spec.ts
+@@ -21,6 +21,46 @@ describe("AutofillInlineMenuContainer", () => {
+   });
+ 
+   describe("initializing the inline menu iframe", () => {
++    it("keeps the latest results during iframe load without overriding initialization", () => {
++      postWindowMessage(
++        {
++          command: "initAutofillInlineMenuList",
++          iframeUrl,
++          pageTitle,
++          portKey,
++          portName: AutofillOverlayPort.List,
++          ciphers: [],
++          authStatus: 1,
++        },
++        extensionOrigin,
++      );
++      const frame = autofillInlineMenuContainer["inlineMenuPageIframe"];
++      const send = jest.spyOn(frame.contentWindow!, "postMessage");
++      for (const id of [1, 2]) {
++        postWindowMessage(
++          {
++            command: "updateAutofillInlineMenuListCiphers",
++            portKey,
++            ciphers: [{ id }],
++            inlineMenuFilterIsActive: id === 2,
++            authStatus: 2,
++          },
++          extensionOrigin,
++        );
++      }
++      frame.dispatchEvent(new Event("load"));
++      expect(send).toHaveBeenCalledWith(
++        expect.objectContaining({
++          command: "initAutofillInlineMenuList",
++          ciphers: [{ id: 2 }],
++          inlineMenuFilterIsActive: true,
++          authStatus: 1,
++          token: expect.any(String),
++        }),
++        "*",
++      );
++    });
++
+     it("sets the default iframe attributes to the message values", () => {
+       const message = {
+         command: "initAutofillInlineMenuList",
+diff --git a/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/autofill-inline-menu-container.ts b/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/autofill-inline-menu-container.ts
+index abf4b00d6c3065ba9be75d7062793b1bdbc6138a..ede40deba5956f54b317a475c9e9bb8df4a62fb9 100644
+--- a/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/autofill-inline-menu-container.ts
++++ b/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/autofill-inline-menu-container.ts
+@@ -27,6 +27,7 @@ const ALLOWED_BG_COMMANDS = new Set<string>([
+   "updateAutofillInlineMenuColorScheme",
+   "updateAutofillInlineMenuListHeight",
+   "unlockVault",
++  "openInlineVault",
+   "viewSelectedCipher",
+ ]);
+ 
+@@ -38,6 +39,7 @@ export class AutofillInlineMenuContainer {
+   /** Non-null asserted. */
+   private inlineMenuPageIframe!: HTMLIFrameElement;
+   private token: string;
++  private pendingCiphers?: Record<string, unknown>;
+   private isInitialized: boolean = false;
+   private readonly extensionOrigin: string;
+   private readonly iframeStyles: Partial<CSSStyleDeclaration> = {
+@@ -155,7 +157,8 @@ export class AutofillInlineMenuContainer {
+    */
+   private setupPortMessageListener = (message: InitAutofillInlineMenuElementMessage) => {
+     this.port = chrome.runtime.connect({ name: this.portName });
+-    const initMessage = { ...message, token: this.token };
++    const initMessage = { ...message, ...this.pendingCiphers, token: this.token };
++    this.pendingCiphers = undefined;
+     this.postMessageToInlineMenuPageUnsafe(initMessage);
+   };
+ 
+@@ -165,6 +168,25 @@ export class AutofillInlineMenuContainer {
+    * @param message - The message to post.
+    */
+   private postMessageToInlineMenuPage(message: AutofillInlineMenuContainerWindowMessage) {
++    if (
++      !this.port &&
++      this.inlineMenuPageIframe &&
++      message.command === "updateAutofillInlineMenuListCiphers"
++    ) {
++      const {
++        ciphers,
++        showInlineMenuAccountCreation,
++        showPasskeysLabels,
++        inlineMenuFilterIsActive,
++      } = message;
++      this.pendingCiphers = {
++        ciphers,
++        showInlineMenuAccountCreation,
++        showPasskeysLabels,
++        inlineMenuFilterIsActive,
++      };
++      return;
++    }
+     if (this.inlineMenuPageIframe?.contentWindow) {
+       const messageWithToken = { ...message, token: this.token };
+       this.postMessageToInlineMenuPageUnsafe(messageWithToken);
+diff --git a/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/menu-container.html b/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/menu-container.html
+index e8b5aea6e1302369c908c7b39cd99933d499cc4d..560b68127da6c500611cc05cebe6439bc217d806 100644
+--- a/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/menu-container.html
++++ b/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/menu-container.html
+@@ -1,7 +1,7 @@
+ <!doctype html>
+ <html lang="en">
+   <head>
+-    <title>Bitwarden inline menu</title>
++    <title>Warden inline menu</title>
+     <meta charset="utf-8" />
+     <meta name="viewport" content="width=device-width,initial-scale=1" />
+   </head>
+diff --git a/apps/browser/src/autofill/popup/settings/autofill.component.ts b/apps/browser/src/autofill/popup/settings/autofill.component.ts
+index 24ee573b0a0c96cdadf4eefb4cfb6ceb8712ca44..aec43906d4146cf8fe5d8be8c641d5596032bb24 100644
+--- a/apps/browser/src/autofill/popup/settings/autofill.component.ts
++++ b/apps/browser/src/autofill/popup/settings/autofill.component.ts
+@@ -171,8 +171,8 @@ export class AutofillComponent implements OnInit {
+   clearClipboardOptions: { name: string; value: ClearClipboardDelaySetting }[];
+   defaultUriMatch: UriMatchStrategySetting = UriMatchStrategy.Domain;
+   uriMatchOptions: { name: string; value: UriMatchStrategySetting | null; disabled?: boolean }[];
+-  showCardsCurrentTab: boolean = true;
+-  showIdentitiesCurrentTab: boolean = true;
++  showCardsCurrentTab = false;
++  showIdentitiesCurrentTab = false;
+   /** Non-null asserted. */
+   autofillKeyboardHelperText!: string;
+   accountSwitcherEnabled: boolean = false;
+diff --git a/apps/browser/src/autofill/services/autofill-overlay-content.service.spec.ts b/apps/browser/src/autofill/services/autofill-overlay-content.service.spec.ts
+index 92cc09b64dac6bc145646ea964afc18c7a6dee6a..ba21c73c22f4083261386290980927df63dfc11e 100644
+--- a/apps/browser/src/autofill/services/autofill-overlay-content.service.spec.ts
++++ b/apps/browser/src/autofill/services/autofill-overlay-content.service.spec.ts
+@@ -1169,6 +1169,70 @@ describe("AutofillOverlayContentService", () => {
+           });
+         });
+ 
++        it("starts every field measurement together and reuses the focused result", async () => {
++          const service = autofillOverlayContentService;
++          const other = document.getElementById(
++            "password-field",
++          ) as ElementWithOpId<FormFieldElement>;
++          const fields = service["formFieldElements"];
++          fields.set(autofillFieldElement, autofillFieldData);
++          fields.set(other, createAutofillFieldMock({ opid: "password-field" }));
++          const measure = jest
++            .spyOn(service as any, "getMostRecentlyFocusedFieldRects")
++            .mockResolvedValueOnce({ left: 12 })
++            .mockResolvedValueOnce({ left: 21 });
++
++          const update = service["updateMostRecentlyFocusedField"](autofillFieldElement);
++          expect(measure).toHaveBeenCalledTimes(2);
++          await update;
++
++          expect(measure).toHaveBeenCalledTimes(2);
++          expect(sendExtensionMessageSpy).toHaveBeenCalledWith("updateFocusedFieldData", {
++            focusedFieldData: expect.objectContaining({
++              focusedFieldRects: expect.objectContaining({ left: 12 }),
++            }),
++            allFieldsRect: [
++              expect.objectContaining({ rect: { left: 12 } }),
++              expect.objectContaining({ rect: { left: 21 } }),
++            ],
++          });
++        });
++
++        it.each(["focus", "ArrowDown"])(
++          "ignores a stale %s request after another field took focus",
++          async (trigger) => {
++            const service = autofillOverlayContentService;
++            const other = document.getElementById(
++              "password-field",
++            ) as ElementWithOpId<FormFieldElement>;
++            service["mostRecentlyFocusedField"] = autofillFieldElement;
++            jest.spyOn(service as any, "isInlineMenuListVisible").mockResolvedValue(false);
++            let finish!: (rect: DOMRect) => void;
++            const pending = new Promise<DOMRect>((resolve) => {
++              finish = resolve;
++            });
++            const measure = jest
++              .spyOn(service as any, "getMostRecentlyFocusedFieldRects")
++              .mockReturnValueOnce(pending)
++              .mockResolvedValue({ left: 21 });
++            const first =
++              trigger === "focus"
++                ? service["triggerFormFieldFocusedAction"](autofillFieldElement)
++                : service["focusInlineMenuList"]();
++            await flushPromises();
++            expect(measure).toHaveBeenCalledWith(autofillFieldElement);
++            await service["triggerFormFieldFocusedAction"](other);
++            finish(new DOMRect(12, 0, 100, 20));
++            await first;
++            expect(service["focusedFieldData"]?.focusedFieldRects.left).toBe(21);
++            expect(
++              sendExtensionMessageSpy.mock.calls.filter(
++                ([cmd]) => cmd === "openAutofillInlineMenu",
++              ),
++            ).toEqual([["openAutofillInlineMenu"]]);
++          },
++        );
++
+         it("updates the most recently focused field", async () => {
+           await autofillOverlayContentService.setupOverlayListeners(
+             autofillFieldElement,
+@@ -2078,7 +2142,10 @@ describe("AutofillOverlayContentService", () => {
+         globalThis.dispatchEvent(new Event(repositionEvent));
+         await flushPromises();
+ 
+-        expect(sendExtensionMessageSpy).toHaveBeenCalledWith("triggerAutofillOverlayReposition");
++        expect(sendExtensionMessageSpy).toHaveBeenCalledWith(
++          "triggerAutofillOverlayReposition",
++          ...(repositionEvent === EVENTS.SCROLL ? [{ forceCloseInlineMenu: true }] : []),
++        );
+       });
+     });
+   });
+diff --git a/apps/browser/src/autofill/services/autofill-overlay-content.service.ts b/apps/browser/src/autofill/services/autofill-overlay-content.service.ts
+index 4b3e03ac4b5774639284b0938ae67e5f2ba61780..89985ae5ac04d0b292e6d29573f64124b9b4023a 100644
+--- a/apps/browser/src/autofill/services/autofill-overlay-content.service.ts
++++ b/apps/browser/src/autofill/services/autofill-overlay-content.service.ts
+@@ -831,7 +831,9 @@ export class AutofillOverlayContentService implements AutofillOverlayContentServ
+         return;
+       }
+       this.clearFocusInlineMenuListTimeout();
+-      await this.updateMostRecentlyFocusedField(this.mostRecentlyFocusedField);
++      if (!(await this.updateMostRecentlyFocusedField(this.mostRecentlyFocusedField))) {
++        return;
++      }
+       await this.sendExtensionMessage("openAutofillInlineMenu", { isOpeningFullInlineMenu: true });
+       this.focusInlineMenuListTimeout = globalThis.setTimeout(
+         () => this.sendExtensionMessage("focusAutofillInlineMenuList"),
+@@ -1051,8 +1053,9 @@ export class AutofillOverlayContentService implements AutofillOverlayContentServ
+     }
+ 
+     await this.updateIsFieldCurrentlyFocused(true);
+-    await this.updateMostRecentlyFocusedField(formFieldElement);
+-    await this.sendExtensionMessage("openAutofillInlineMenu");
++    if (await this.updateMostRecentlyFocusedField(formFieldElement)) {
++      await this.sendExtensionMessage("openAutofillInlineMenu");
++    }
+   }
+ 
+   /**
+@@ -1078,13 +1081,24 @@ export class AutofillOverlayContentService implements AutofillOverlayContentServ
+       !elementIsFillableFormField(formFieldElement) ||
+       elementIsSelectElement(formFieldElement)
+     ) {
+-      return;
++      return false;
+     }
+ 
+     this.mostRecentlyFocusedField = formFieldElement;
+     const { paddingRight, paddingLeft } = globalThis.getComputedStyle(formFieldElement);
+-    const { width, height, top, left } =
+-      await this.getMostRecentlyFocusedFieldRects(formFieldElement);
++    const focusedRect = this.getMostRecentlyFocusedFieldRects(formFieldElement);
++    const allFieldsRect = await Promise.all(
++      Array.from(this.formFieldElements, async ([field, data]) => ({
++        ...data,
++        rect: await (field === formFieldElement
++          ? focusedRect
++          : this.getMostRecentlyFocusedFieldRects(field)),
++      })),
++    );
++    const { width, height, top, left } = await focusedRect;
++    if (this.mostRecentlyFocusedField !== formFieldElement) {
++      return false;
++    }
+     const autofillFieldData = this.formFieldElements.get(formFieldElement);
+ 
+     this.focusedFieldData = {
+@@ -1097,18 +1111,11 @@ export class AutofillOverlayContentService implements AutofillOverlayContentServ
+       focusedFieldOpid: autofillFieldData?.opid,
+     };
+ 
+-    const allFields = this.formFieldElements;
+-    const allFieldsRect = [];
+-
+-    for (const key of allFields.keys()) {
+-      const rect = await this.getMostRecentlyFocusedFieldRects(key);
+-      allFieldsRect.push({ ...allFields.get(key), rect }); // Add the combined result to the array
+-    }
+-
+     await this.sendExtensionMessage("updateFocusedFieldData", {
+       focusedFieldData: this.focusedFieldData,
+       allFieldsRect,
+     });
++    return this.mostRecentlyFocusedField === formFieldElement;
+   }
+ 
+   /**
+@@ -1847,7 +1854,9 @@ export class AutofillOverlayContentService implements AutofillOverlayContentServ
+           event.target instanceof Element &&
+           eventTargetContainsFocusedField(event.target))
+       ) {
+-        repositionHandler(event as Event);
++        void this.sendExtensionMessage("triggerAutofillOverlayReposition", {
++          forceCloseInlineMenu: true,
++        });
+       }
+       currentScrollY = scrollY;
+       currentScrollX = scrollX;
+diff --git a/apps/browser/src/autofill/services/autofill.service.spec.ts b/apps/browser/src/autofill/services/autofill.service.spec.ts
+index 756b8de4e81a06bb20748ae7947d75cd4fc389b9..c417b3606d6096019156a01b8a5abc238b4f857a 100644
+--- a/apps/browser/src/autofill/services/autofill.service.spec.ts
++++ b/apps/browser/src/autofill/services/autofill.service.spec.ts
+@@ -387,13 +387,37 @@ describe("AutofillService", () => {
+       jest.spyOn(BrowserApi, "tabsQuery").mockResolvedValueOnce([tab1, tab2]);
+       jest
+         .spyOn(BrowserApi, "getAllFrameDetails")
+-        .mockResolvedValue([mock<chrome.webNavigation.GetAllFrameResultDetails>({ frameId: 0 })]);
++        .mockResolvedValue([
++          mock<chrome.webNavigation.GetAllFrameResultDetails>({ frameId: 0, errorOccurred: false }),
++        ]);
+       jest
+         .spyOn(autofillService, "getInlineMenuVisibility")
+         .mockResolvedValue(AutofillOverlayVisibility.OnFieldFocus);
+       jest.spyOn(autofillService, "getAutofillOnPageLoad").mockResolvedValue(true);
+     });
+ 
++    it("skips error pages and keeps injecting healthy frames when a sibling fails", async () => {
++      jest.spyOn(BrowserApi, "getAllFrameDetails").mockResolvedValueOnce(
++        [0, 1, 2].map((frameId) =>
++          mock<chrome.webNavigation.GetAllFrameResultDetails>({
++            frameId,
++            errorOccurred: frameId === 1,
++          }),
++        ),
++      );
++      const error = new Error("unexpected");
++      const inject = jest
++        .spyOn(autofillService, "injectAutofillScripts")
++        .mockRejectedValueOnce(error)
++        .mockResolvedValue(undefined);
++      await autofillService.loadAutofillScriptsOnInstall();
++      await flushPromises();
++      expect(inject).not.toHaveBeenCalledWith(tab1, 1, false);
++      expect(inject).toHaveBeenCalledWith(tab1, 2, false);
++      expect(inject).toHaveBeenCalledWith(tab2, 0, false);
++      expect(logService.error).toHaveBeenCalledWith(error);
++    });
++
+     it("queries all browser tabs and injects the autofill scripts into them", async () => {
+       jest.spyOn(autofillService, "injectAutofillScripts");
+ 
+@@ -493,6 +517,34 @@ describe("AutofillService", () => {
+       jest.spyOn(autofillService, "getAutofillOnPageLoad").mockResolvedValue(true);
+     });
+ 
++    it("skips senders without a tab", async () => {
++      await autofillService.injectAutofillScripts(undefined, 0);
++      expect(BrowserApi.executeScriptInTab).not.toHaveBeenCalled();
++      expect(autofillLifecycleService.startMonitoringFrame).not.toHaveBeenCalled();
++    });
++
++    it.each([
++      "Frame with ID 21 is showing error page",
++      "No frame with id 59 in tab with id 1909639114",
++      "No tab with id: 42.",
++    ])("stops injection before monitoring on %s", async (message) => {
++      const inject = jest
++        .spyOn(BrowserApi, "executeScriptInTab")
++        .mockRejectedValueOnce(new Error(message));
++      await autofillService.injectAutofillScripts(sender.tab, sender.frameId);
++      expect(inject).toHaveBeenCalledTimes(1);
++      expect(autofillLifecycleService.startMonitoringFrame).not.toHaveBeenCalled();
++    });
++
++    it("propagates unexpected injection failures", async () => {
++      jest
++        .spyOn(BrowserApi, "executeScriptInTab")
++        .mockRejectedValueOnce(new Error("unknown failure"));
++      await expect(
++        autofillService.injectAutofillScripts(sender.tab, sender.frameId),
++      ).rejects.toThrow("unknown failure");
++    });
++
+     it("accepts an extension message sender and injects the autofill scripts into the tab of the sender", async () => {
+       enableChangedPasswordPromptMock$.next(false);
+       enableAddedLoginPromptMock$.next(false);
+@@ -575,8 +627,16 @@ describe("AutofillService", () => {
+       });
+     });
+ 
+-    it("injects the content-message-handler script if not injecting on page load", async () => {
+-      await autofillService.injectAutofillScripts(sender.tab, sender.frameId, false);
++    it("injects the tab message handler once when restoring multiple frames", async () => {
++      await autofillService.injectAutofillScripts(sender.tab, 0, false);
++      await autofillService.injectAutofillScripts(sender.tab, 1, false);
++      expect(
++        jest
++          .mocked(BrowserApi.executeScriptInTab)
++          .mock.calls.filter(
++            ([, details]) => details.file === "content/content-message-handler.js",
++          ),
++      ).toHaveLength(1);
+ 
+       expect(BrowserApi.executeScriptInTab).toHaveBeenCalledWith(tabMock.id, {
+         file: "content/content-message-handler.js",
+diff --git a/apps/browser/src/autofill/services/autofill.service.ts b/apps/browser/src/autofill/services/autofill.service.ts
+index 28445dc2c44f213b14b64a0833b7a1c61804d66e..e82cfa8548864dea5489861e4a8a1c1f81d51090 100644
+--- a/apps/browser/src/autofill/services/autofill.service.ts
++++ b/apps/browser/src/autofill/services/autofill.service.ts
+@@ -211,7 +211,7 @@ export default class AutofillService implements AutofillServiceInterface {
+    * if the extension context has been disconnected.
+    */
+   async loadAutofillScriptsOnInstall() {
+-    void this.injectAutofillScriptsInAllTabs();
++    void this.injectAutofillScriptsInAllTabs().catch((error) => this.logService.error(error));
+ 
+     this.autofillSettingsService.inlineMenuVisibility$
+       .pipe(startWith(undefined), pairwise())
+@@ -240,7 +240,7 @@ export default class AutofillService implements AutofillServiceInterface {
+    */
+   async reloadAutofillScripts() {
+     this.autofillLifecycleService.retireAllFrames();
+-    void this.injectAutofillScriptsInAllTabs();
++    void this.injectAutofillScriptsInAllTabs().catch((error) => this.logService.error(error));
+   }
+ 
+   /**
+@@ -257,8 +257,8 @@ export default class AutofillService implements AutofillServiceInterface {
+     frameId = 0,
+     triggeringOnPageLoad = true,
+   ): Promise<void> {
+-    const tabId = tab.id;
+-    if (tabId === undefined) {
++    const tabId = tab?.id;
++    if (tabId == null) {
+       return;
+     }
+     // Autofill user settings loaded from state can await the active account state indefinitely
+@@ -278,24 +278,27 @@ export default class AutofillService implements AutofillServiceInterface {
+       injectedScripts.push("autofiller.js");
+     }
+ 
+-    if (!triggeringOnPageLoad) {
+-      await this.scriptInjectorService.inject({
+-        tabId,
+-        injectDetails: { file: "content/content-message-handler.js", runAt: "document_start" },
+-      });
++    if (!triggeringOnPageLoad && frameId === 0) {
++      injectedScripts.unshift("content-message-handler.js");
+     }
+-
+     injectedScripts.push("contextMenuHandler.js");
+ 
+-    for (const injectedScript of injectedScripts) {
+-      await this.scriptInjectorService.inject({
+-        tabId,
+-        injectDetails: {
+-          file: `content/${injectedScript}`,
+-          runAt: "document_start",
+-          frame: frameId,
+-        },
+-      });
++    try {
++      for (const injectedScript of injectedScripts) {
++        await this.scriptInjectorService.inject({
++          tabId,
++          injectDetails: {
++            file: `content/${injectedScript}`,
++            runAt: "document_start",
++            frame: frameId,
++          },
++        });
++      }
++    } catch (error) {
++      if (BrowserApi.isUnavailableFrame(error)) {
++        return;
++      }
++      throw error;
+     }
+ 
+     // Now that this frame's scripts are injected, hand off to the lifecycle
+@@ -3326,8 +3329,12 @@ export default class AutofillService implements AutofillServiceInterface {
+       const tab = tabs[index];
+       if (tab?.id && tab.url?.startsWith("http")) {
+         const frames = await BrowserApi.getAllFrameDetails(tab.id);
+-        if (frames) {
+-          frames.forEach((frame) => this.injectAutofillScripts(tab, frame.frameId, false));
++        for (const frame of frames ?? []) {
++          if (!frame.errorOccurred) {
++            void this.injectAutofillScripts(tab, frame.frameId, false).catch((error) =>
++              this.logService.error(error),
++            );
++          }
+         }
+       }
+     }
+diff --git a/apps/browser/src/autofill/services/inline-menu-field-qualification.service.spec.ts b/apps/browser/src/autofill/services/inline-menu-field-qualification.service.spec.ts
+index 148cb4c4db237da3a8d94bd21ccc9b286e541b90..2e4777f703a8cdea6777a309fce78de00dbc2f10 100644
+--- a/apps/browser/src/autofill/services/inline-menu-field-qualification.service.spec.ts
++++ b/apps/browser/src/autofill/services/inline-menu-field-qualification.service.spec.ts
+@@ -1,9 +1,11 @@
+ import { mock, MockProxy } from "jest-mock-extended";
++import { BehaviorSubject } from "rxjs";
+ 
+ import AutofillField from "../models/autofill-field";
+ import AutofillForm from "../models/autofill-form";
+ import AutofillPageDetails from "../models/autofill-page-details";
+ import { createAutofillFormMock } from "../spec/autofill-mocks";
++import * as utils from "../utils";
+ 
+ import { AutoFillConstants } from "./autofill-constants";
+ import { InlineMenuFieldQualificationService } from "./inline-menu-field-qualification.service";
+@@ -20,6 +22,43 @@ describe("InlineMenuFieldQualificationService", () => {
+     inlineMenuFieldQualificationService = new InlineMenuFieldQualificationService();
+   });
+ 
++  it("uses the worker's local billing state without messaging itself", () => {
++    const send = jest.spyOn(utils, "sendExtensionMessage");
++    try {
++      const premium = new BehaviorSubject(false);
++      const service = new InlineMenuFieldQualificationService(premium);
++      const field = mock<AutofillField>({
++        type: "text",
++        autoCompleteType: "one-time-code",
++        htmlName: "totp",
++        htmlID: "totp",
++        placeholder: "totp",
++      });
++      for (const enabled of [false, true, false]) {
++        premium.next(enabled);
++        expect(service.isFieldForLoginForm(field, pageDetails)).toBe(enabled);
++      }
++      expect(send).not.toHaveBeenCalled();
++      premium.complete();
++    } finally {
++      send.mockRestore();
++    }
++  });
++
++  it("keeps premium off if a foreground lookup fails", async () => {
++    const send = jest
++      .spyOn(utils, "sendExtensionMessage")
++      .mockRejectedValueOnce(new Error("offline"));
++    try {
++      const service = new InlineMenuFieldQualificationService();
++      await Promise.resolve();
++      expect(send).toHaveBeenCalledWith("getUserPremiumStatus");
++      expect(service["premiumEnabled"]).toBe(false);
++    } finally {
++      send.mockRestore();
++    }
++  });
++
+   describe("isFieldForLoginForm", () => {
+     it("does not disqualify totp fields for premium users", () => {
+       inlineMenuFieldQualificationService["premiumEnabled"] = true;
+diff --git a/apps/browser/src/autofill/services/inline-menu-field-qualification.service.ts b/apps/browser/src/autofill/services/inline-menu-field-qualification.service.ts
+index 63121f55dbd4576342aab72d724c9904de38680f..9cd4a400398ca6def089cd61637b1ff488fb1995 100644
+--- a/apps/browser/src/autofill/services/inline-menu-field-qualification.service.ts
++++ b/apps/browser/src/autofill/services/inline-menu-field-qualification.service.ts
+@@ -1,3 +1,5 @@
++import type { Observable } from "rxjs";
++
+ import AutofillField from "../models/autofill-field";
+ import AutofillPageDetails from "../models/autofill-page-details";
+ import { sendExtensionMessage } from "../utils";
+@@ -155,10 +157,15 @@ export class InlineMenuFieldQualificationService implements InlineMenuFieldQuali
+     return false;
+   }
+ 
+-  constructor() {
+-    void sendExtensionMessage("getUserPremiumStatus").then((premiumStatus) => {
+-      this.premiumEnabled = !!premiumStatus?.result;
+-    });
++  constructor(premium$: Observable<boolean> | null = null) {
++    if (premium$) {
++      premium$.subscribe((enabled) => (this.premiumEnabled = enabled));
++    } else {
++      void sendExtensionMessage("getUserPremiumStatus").then(
++        (status) => (this.premiumEnabled = !!status?.result),
++        () => (this.premiumEnabled = false),
++      );
++    }
+   }
+ 
+   /**
+diff --git a/apps/browser/src/autofill/shared/styles/variables.scss b/apps/browser/src/autofill/shared/styles/variables.scss
+index f356eb86f3a588e6812739ae1ef7fdb69b5a80db..4e5ac4b893ffb1cb23979df5139bf19988a1733c 100644
+--- a/apps/browser/src/autofill/shared/styles/variables.scss
++++ b/apps/browser/src/autofill/shared/styles/variables.scss
+@@ -1,23 +1,23 @@
+ ﻿$dark-icon-themes: "theme_dark";
+ 
+-$font-family-sans-serif: Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
++$font-family-sans-serif: system-ui, sans-serif;
+ $font-family-source-code-pro: "Source Code Pro", monospace;
+ $font-size-base: 14px;
+ 
+-$text-color-light: #212529;
+-$muted-text-color-light: #6c747c;
++$text-color-light: #202124;
++$muted-text-color-light: #5f6368;
+ $background-color-light: #ffffff;
+-$background-offset-color-light: #f0f0f0;
++$background-offset-color-light: #f1f3f4;
+ $brand-primary-light: #175ddc;
+ $password-special-color-light: #b80017;
+ $password-number-color-light: #1452c1;
+ $success-color-light: #017e45;
+ $error-color-light: #c83522;
+ 
+-$text-color-dark: #ffffff;
+-$muted-text-color-dark: #bac0ce;
+-$background-color-dark: #2f343d;
+-$background-offset-color-dark: darken(#2f343d, 2.75%);
++$text-color-dark: #e8eaed;
++$muted-text-color-dark: #bdc1c6;
++$background-color-dark: #202124;
++$background-offset-color-dark: #303134;
+ $border-color-dark: #ddd;
+ $brand-primary-dark: #6f9df1;
+ $password-special-color-dark: #ff8d85;
+@@ -27,7 +27,7 @@ $error-color-dark: #ee9792;
+ 
+ $muted-blue: #5a6d91;
+ $muted-grey: #bac0ce;
+-$border-color: #ced4dc;
++$border-color: #dadce0;
+ 
+ $border-radius: 3px;
+ $focus-outline-color: #1252a3;
+@@ -38,7 +38,7 @@ $themes: (
+     mutedTextColor: $muted-text-color-light,
+     backgroundColor: $background-color-light,
+     backgroundOffsetColor: $background-offset-color-light,
+-    primaryColor: $brand-primary-light,
++    primaryColor: $text-color-light,
+     buttonPrimaryColor: $brand-primary-light,
+     textContrast: $background-color-light,
+     inputBorderColor: darken($border-color-dark, 2.75%),
+@@ -57,12 +57,12 @@ $themes: (
+     backgroundColor: $background-color-dark,
+     backgroundOffsetColor: $background-offset-color-dark,
+     buttonPrimaryColor: $brand-primary-dark,
+-    primaryColor: $brand-primary-dark,
++    primaryColor: $text-color-dark,
+     textContrast: $background-color-dark,
+-    inputBorderColor: #4c525f,
++    inputBorderColor: #5f6368,
+     inputBackgroundColor: $background-color-dark,
+-    borderColor: #4c525f,
+-    focusOutlineColor: lighten($focus-outline-color, 25%),
++    borderColor: #5f6368,
++    focusOutlineColor: $brand-primary-dark,
+     successColor: $success-color-dark,
+     errorColor: $error-color-dark,
+     passkeysAuthenticating: $muted-grey,

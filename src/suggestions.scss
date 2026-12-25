@@ -1,0 +1,139 @@
+@use "../../../../shared/styles/variables" as *;
+
+.inline-menu-list-container {
+  --paper: #{$background-color-light};
+  --ink: #{$text-color-light};
+  --muted: #{$muted-text-color-light};
+  --hover: #{$background-offset-color-light};
+  --line: #dadce0;
+
+  &.theme_dark {
+    --paper: #{$background-color-dark};
+    --ink: #{$text-color-dark};
+    --muted: #{$muted-text-color-dark};
+    --hover: #{$background-offset-color-dark};
+    --line: #3c4043;
+  }
+
+  &:is(.theme_light, .theme_dark) {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: system-ui, sans-serif;
+
+    div:has(> [data-cipher-list-scroll]) {
+      border: none;
+      border-radius: 0;
+      background: var(--paper);
+    }
+
+    [data-cipher-list-scroll] {
+      background: var(--paper);
+    }
+
+    &:has(.vault-button) [role="list"] {
+      max-height: 108px;
+      &:has([data-cipher-heading], .inline-menu-list-heading) {
+        max-height: 136px;
+      }
+      scrollbar-width: thin;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+
+    :is(.inline-menu-list-actions-item, [data-cipher-item]) {
+      border-bottom: none;
+      transition: none;
+      &:hover,
+      &:focus-within {
+        background: var(--hover);
+      }
+    }
+
+    :is(.cipher-container, [data-cipher-content]) {
+      padding: 5px 6px 5px 12px;
+    }
+
+    .cipher-icon:has(+ .login-label),
+    [data-fill-cipher] > :is(span, img):has(+ .login-label) {
+      flex: 0 0 20px;
+      width: 20px;
+      height: 20px;
+      background-size: contain;
+      svg {
+        width: 100%;
+        height: 100%;
+        path {
+          fill: var(--muted) !important;
+        }
+      }
+    }
+
+    .view-cipher-button svg {
+      width: 16px;
+      height: 16px;
+      path {
+        fill: var(--muted) !important;
+      }
+    }
+
+    [data-fill-cipher] {
+      gap: 10px;
+    }
+
+    .login-label {
+      display: flex;
+      flex-direction: column-reverse;
+      min-width: 0;
+      gap: 2px;
+
+      > span {
+        font:
+          12px/16px system-ui,
+          sans-serif;
+        color: var(--muted);
+        text-align: start;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+
+      > span:last-child {
+        font:
+          500 14px/19px system-ui,
+          sans-serif;
+        color: var(--ink);
+      }
+
+      &.with-password > span:first-child::before {
+        content: "••••••••  " / "";
+        letter-spacing: 1px;
+      }
+    }
+
+    .vault-button {
+      box-sizing: border-box;
+      width: 100%;
+      height: 40px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 0 16px;
+      cursor: pointer;
+      border: 0;
+      border-top: 1px solid var(--line);
+      background: var(--paper);
+      color: var(--ink);
+      font:
+        500 13px system-ui,
+        sans-serif;
+      &:hover,
+      &:focus-visible {
+        background: var(--hover);
+      }
+      &:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: -3px;
+      }
+    }
+  }
+}

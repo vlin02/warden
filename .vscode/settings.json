@@ -1,0 +1,9 @@
+{
+  "editor.formatOnSave": true,
+  "eslint.workingDirectories": ["var/clients"],
+  "files.watcherExclude": { "**/dist/**": true, "**/var/clients/node_modules/**": true },
+  "search.exclude": { "dist": true },
+  "[javascript][typescript][json][css][scss][yaml]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode"
+  }
+}

@@ -1,0 +1,421 @@
+diff --git a/libs/components/src/dialog/dialog-ref.ts b/libs/components/src/dialog/dialog-ref.ts
+index 294d5e84c190fa90251facf51f7033f875eeb355..9f9e6c1a71e8944b8f0438b0fbc8b0f2b385b248 100644
+--- a/libs/components/src/dialog/dialog-ref.ts
++++ b/libs/components/src/dialog/dialog-ref.ts
+@@ -44,6 +44,7 @@ export type DialogConfig<D = unknown, R = unknown> = Pick<
+   | "data"
+   | "disableClose"
+   | "ariaModal"
++  | "backdropClass"
+   | "positionStrategy"
+   | "height"
+   | "width"
+diff --git a/libs/components/src/dialog/dialog.service.ts b/libs/components/src/dialog/dialog.service.ts
+index 8f014ce0fc70df4737a4bf3157b4d5ee67e8847a..17cf39b32d20640de59a198ef71b939723dc9072 100644
+--- a/libs/components/src/dialog/dialog.service.ts
++++ b/libs/components/src/dialog/dialog.service.ts
+@@ -13,6 +13,7 @@ import { filter, firstValueFrom, map, switchMap, take } from "rxjs";
+ import { AuthService } from "@bitwarden/common/auth/abstractions/auth.service";
+ import { AuthenticationStatus } from "@bitwarden/common/auth/enums/authentication-status";
+ import { LogService } from "@bitwarden/logging";
++import { SafeInjectionToken } from "@bitwarden/ui-common";
+ 
+ import { isAtOrLargerThanBreakpoint } from "../utils/responsive-utils";
+ 
+@@ -104,8 +105,11 @@ export class CenterPositionStrategy extends GlobalPositionStrategy {
+   }
+ }
+ 
++export const DESKTOP_DIALOGS = new SafeInjectionToken<boolean>("Desktop dialogs");
++
+ @Injectable()
+ export class DialogService {
++  private readonly desktop = inject(DESKTOP_DIALOGS, { optional: true });
+   private dialog = inject(CdkDialog);
+   private drawerService = inject(DrawerService);
+   private injector = inject(Injector);
+@@ -159,7 +163,9 @@ export class DialogService {
+     const _config = {
+       backdropClass: this.backDropClasses,
+       scrollStrategy: this.defaultScrollStrategy,
+-      positionStrategy: config?.positionStrategy ?? new ResponsivePositionStrategy(),
++      positionStrategy:
++        config?.positionStrategy ??
++        (this.desktop ? new CenterPositionStrategy() : new ResponsivePositionStrategy()),
+       closeOnNavigation: config?.closeOnNavigation,
+       injector,
+       ...otherConfig,
+diff --git a/libs/components/src/dialog/dialog/dialog.component.ts b/libs/components/src/dialog/dialog/dialog.component.ts
+index 55d72e5ac4581ff5dd1555522a4ae4dc5b75b2a4..119c74b8208c33476ad4f77e8511aeed36575e28 100644
+--- a/libs/components/src/dialog/dialog/dialog.component.ts
++++ b/libs/components/src/dialog/dialog/dialog.component.ts
+@@ -208,6 +208,7 @@ export class DialogComponent implements AfterViewInit {
+     } else {
+       void this.closeDialog();
+     }
++    event.preventDefault();
+     event.stopPropagation();
+   }
+ 
+diff --git a/libs/components/src/filter-menu/filter-dialog.component.html b/libs/components/src/filter-menu/filter-dialog.component.html
+index d5856090d3ed94009b27981191087683aceffac5..6eb908295a759545e00694b1d9d509c148efbd86 100644
+--- a/libs/components/src/filter-menu/filter-dialog.component.html
++++ b/libs/components/src/filter-menu/filter-dialog.component.html
+@@ -1,5 +1,11 @@
+-<bit-dialog #dialog [title]="activeFilter()?.label() ?? ('filter' | i18n)" dialogSize="default">
+-  @if (activeFilter()) {
++<bit-dialog
++  #dialog
++  [class.desktop-filter]="anchored"
++  [disableAnimations]="!!anchored"
++  [title]="activeFilter()?.label() ?? ('filter' | i18n)"
++  dialogSize="default"
++>
++  @if (activeFilter() && !single()) {
+     <button
+       bitDialogHeaderStart
+       type="button"
+@@ -10,15 +16,27 @@
+       (click)="back()"
+     ></button>
+   }
++  @if (anchored && selectedCount() && !single()) {
++    <button
++      bitDialogHeaderEnd
++      type="button"
++      bitButton
++      size="small"
++      buttonType="secondary"
++      (click)="clear()"
++    >
++      {{ (activeFilter() ? "clear" : "clearAll") | i18n }}
++    </button>
++  }
+   <div bitDialogContent>
+     @if (activeFilter(); as filter) {
+-      <div [class]="optionListClasses">
++      <div [class]="anchored ? '' : optionListClasses">
+         <!-- The dialog's body does the scrolling here, so a virtualized list is told which
+              element to follow. -->
+         <ng-container
+           *ngTemplateOutlet="
+             filter.optionsTemplate()!;
+-            context: { scrollElement: dialog.scrollElement(), cards: true }
++            context: { scrollElement: dialog.scrollElement(), cards: !anchored }
+           "
+         ></ng-container>
+       </div>
+@@ -72,24 +90,8 @@
+     }
+   </div>
+ 
+-  <ng-container bitDialogFooter>
+-    @if (activeFilter()) {
+-      @if (activeSelectedCount()) {
+-        <span class="tw-text-sm tw-text-fg-body-subtle">{{
+-          "filtersSelected" | i18n: activeSelectedCount()
+-        }}</span>
+-        <button
+-          bitButton
+-          buttonType="secondary"
+-          type="button"
+-          class="tw-ms-auto"
+-          startIcon="bwi-clear"
+-          (click)="clearActive()"
+-        >
+-          {{ "clear" | i18n }}
+-        </button>
+-      }
+-    } @else {
++  @if (!anchored) {
++    <ng-container bitDialogFooter>
+       @if (selectedCount()) {
+         <span class="tw-text-sm tw-text-fg-body-subtle">{{
+           "filtersSelected" | i18n: selectedCount()
+@@ -100,21 +102,21 @@
+           type="button"
+           class="tw-ms-auto"
+           startIcon="bwi-clear"
+-          (click)="clearAll()"
++          (click)="clear()"
+         >
+-          {{ "clearAll" | i18n }}
++          {{ (activeFilter() ? "clear" : "clearAll") | i18n }}
+         </button>
+       }
+-    }
+-    <button
+-      bitButton
+-      buttonType="primary"
+-      type="button"
+-      [class.tw-ms-auto]="!footerSelectedCount()"
+-      bitDialogClose
+-      #doneButton
+-    >
+-      {{ "done" | i18n }}
+-    </button>
+-  </ng-container>
++      <button
++        bitButton
++        buttonType="primary"
++        type="button"
++        [class.tw-ms-auto]="!selectedCount()"
++        bitDialogClose
++        #doneButton
++      >
++        {{ "done" | i18n }}
++      </button>
++    </ng-container>
++  }
+ </bit-dialog>
+diff --git a/libs/components/src/filter-menu/filter-dialog.component.spec.ts b/libs/components/src/filter-menu/filter-dialog.component.spec.ts
+index 7965fef1b2532e949bc68464de363b92d6ae8d65..45efa84f7551546cc38bd44c34dc5b49c8e0adab 100644
+--- a/libs/components/src/filter-menu/filter-dialog.component.spec.ts
++++ b/libs/components/src/filter-menu/filter-dialog.component.spec.ts
+@@ -29,7 +29,7 @@ function presenter(label: string, summaryLabels: string[]): FilterPresenter {
+ }
+ 
+ describe("FilterDialogComponent", () => {
+-  const setUp = async (filters: readonly FilterPresenter[]) => {
++  const setUp = async (filters: readonly FilterPresenter[], anchored = false) => {
+     await TestBed.configureTestingModule({
+       imports: [FilterDialogComponent],
+       providers: [
+@@ -48,7 +48,7 @@ describe("FilterDialogComponent", () => {
+         },
+         {
+           provide: DIALOG_DATA,
+-          useValue: { filters: signal(filters) } satisfies FilterDialogParams,
++          useValue: { filters: signal(filters), anchored } satisfies FilterDialogParams,
+         },
+       ],
+     }).compileComponents();
+@@ -60,6 +60,20 @@ describe("FilterDialogComponent", () => {
+     return fixture;
+   };
+ 
++  it.each([true, false])("clears both filters when anchored = %s", async (anchored) => {
++    const filters = [presenter("Type", ["Card"]), presenter("Folder", ["Work"])];
++    const clears = filters.map((filter) => jest.spyOn(filter, "clear"));
++    const fixture = await setUp(filters, anchored);
++    const buttons = Array.from(
++      fixture.nativeElement.querySelectorAll("button"),
++    ) as HTMLButtonElement[];
++    expect(buttons.some((button) => button.textContent?.trim() === "Done")).toBe(!anchored);
++    buttons.find((button) => button.textContent?.trim() === "Clear all")!.click();
++    for (const clear of clears) {
++      expect(clear).toHaveBeenCalledTimes(1);
++    }
++  });
++
+   // Scoped to the dialog body: the header's close icon button carries a tooltip of its own.
+   const rowTooltips = (fixture: ComponentFixture<FilterDialogComponent>) =>
+     fixture.debugElement
+diff --git a/libs/components/src/filter-menu/filter-dialog.component.ts b/libs/components/src/filter-menu/filter-dialog.component.ts
+index baa0a992056784d1f67cc5cd74b09e61537b01dd..7c33b25ec185bb5303d15a0b7f38a9fd0304184e 100644
+--- a/libs/components/src/filter-menu/filter-dialog.component.ts
++++ b/libs/components/src/filter-menu/filter-dialog.component.ts
+@@ -32,6 +32,7 @@ import { FilterPresenter, selectionCount } from "./filter-tokens";
+ export interface FilterDialogParams {
+   /** The toolbar's projected filters, in row order. */
+   readonly filters: Signal<readonly FilterPresenter[]>;
++  readonly anchored?: boolean;
+ }
+ 
+ /** The small-screen filter view. Opened by `bit-table-toolbar`. */
+@@ -54,13 +55,22 @@ export interface FilterDialogParams {
+ })
+ export class FilterDialogComponent {
+   private readonly injector = inject(Injector);
++  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+ 
+   private readonly doneButtonEl = viewChild("doneButton", { read: ElementRef<HTMLElement> });
+ 
+   /** The list page's rows, in `filters` order. Empty while drilled into a filter. */
+   private readonly rowEls = viewChildren("row", { read: ElementRef<HTMLElement> });
+ 
+-  protected readonly filters = inject<FilterDialogParams>(DIALOG_DATA).filters;
++  private readonly data = inject<FilterDialogParams>(DIALOG_DATA);
++  protected readonly filters = this.data.filters;
++  protected readonly anchored = this.data.anchored;
++  protected readonly single = computed(() => {
++    const filters = this.filters();
++    return this.anchored && filters.length === 1 && filters[0].optionsTemplate()
++      ? filters[0]
++      : undefined;
++  });
+ 
+   /** The list page's row for filter `key`, for anchoring a popover. */
+   row(key: string): ElementRef<HTMLElement> | undefined {
+@@ -69,22 +79,16 @@ export class FilterDialogComponent {
+   }
+ 
+   /** The filter being drilled into, or `undefined` on the list page. */
+-  protected readonly activeFilter = signal<FilterPresenter | undefined>(undefined);
++  private readonly selected = signal<FilterPresenter | undefined>(undefined);
++  protected readonly activeFilter = computed(() => this.single() ?? this.selected());
+ 
+-  /** How many options are selected across every filter — shown in the list page's footer. */
+-  protected readonly selectedCount = computed(() =>
+-    this.filters().reduce((total, filter) => total + selectionCount(filter), 0),
+-  );
+-
+-  /** The same count for the filter being drilled into. */
+-  protected readonly activeSelectedCount = computed(() => {
+-    const filter = this.activeFilter();
+-    return filter ? selectionCount(filter) : 0;
++  private readonly visibleFilters = computed(() => {
++    const active = this.activeFilter();
++    return active ? [active] : this.filters();
+   });
+ 
+-  /** Whichever count the footer is showing — the drilled-into filter's, or every filter's. */
+-  protected readonly footerSelectedCount = computed(() =>
+-    this.activeFilter() ? this.activeSelectedCount() : this.selectedCount(),
++  protected readonly selectedCount = computed(() =>
++    this.visibleFilters().reduce((total, filter) => total + selectionCount(filter), 0),
+   );
+ 
+   /** Kept out of the template so no whitespace lands between the label and the colon. */
+@@ -148,7 +152,10 @@ export class FilterDialogComponent {
+   /** A row tap: drill into a filter that has options, or flip a toggle in place. */
+   protected select(filter: FilterPresenter): void {
+     if (filter.optionsTemplate()) {
+-      this.activeFilter.set(filter);
++      this.selected.set(filter);
++      if (this.anchored) {
++        this.focusOptions();
++      }
+     } else {
+       filter.flip();
+     }
+@@ -156,23 +163,29 @@ export class FilterDialogComponent {
+ 
+   /** Return from a drill-in page to the list. */
+   protected back(): void {
+-    this.activeFilter.set(undefined);
+-  }
+-
+-  /** Reset every filter's selection. */
+-  protected clearAll(): void {
+-    this.filters().forEach((filter) => filter.clear());
+-    this.keepFocusOnDone();
++    const key = this.selected()?.key();
++    this.selected.set(undefined);
++    if (this.anchored && key) {
++      focusAfterRender(this.injector, () => this.row(key)?.nativeElement);
++    }
+   }
+ 
+-  /** Reset just the filter being drilled into. */
+-  protected clearActive(): void {
+-    this.activeFilter()?.clear();
+-    this.keepFocusOnDone();
++  protected clear(): void {
++    this.visibleFilters().forEach((filter) => filter.clear());
++    if (this.anchored) {
++      this.focusOptions();
++    } else {
++      focusAfterRender(this.injector, () => this.doneButtonEl()?.nativeElement);
++    }
+   }
+ 
+-  /** Clearing removes the button that was clicked, so move focus rather than drop it. */
+-  private keepFocusOnDone(): void {
+-    focusAfterRender(this.injector, () => this.doneButtonEl()?.nativeElement);
++  private focusOptions() {
++    focusAfterRender(
++      this.injector,
++      () =>
++        this.host.nativeElement.querySelector<HTMLElement>(
++          "[bitDialogContent] :is(input:checked, input[type=search], button:enabled, [tabindex='0'])",
++        ) ?? this.host.nativeElement.querySelector<HTMLElement>("[bitDialogTitleContainer]"),
++    );
+   }
+ }
+diff --git a/libs/components/src/table/v2/bit-table-toolbar.component.html b/libs/components/src/table/v2/bit-table-toolbar.component.html
+index 859cb43f0a9929623f092a0a7c679d8f5713e0a1..1705bfd7720e0124583d9a535ed0423e3f943ae6 100644
+--- a/libs/components/src/table/v2/bit-table-toolbar.component.html
++++ b/libs/components/src/table/v2/bit-table-toolbar.component.html
+@@ -16,6 +16,8 @@
+           type="button"
+           bitIconButton="bwi-sliders"
+           #filterButton
++          aria-haspopup="dialog"
++          [attr.aria-expanded]="filterDialogOpen()"
+           [label]="'filters' | i18n"
+           (click)="openFilterDialog()"
+         ></button>
+diff --git a/libs/components/src/table/v2/bit-table-toolbar.component.ts b/libs/components/src/table/v2/bit-table-toolbar.component.ts
+index 741ad6b2bcc97be2eee50f087d021b6f9899ea64..cf8e7385ab14337e7d27de68cc25fbd610205ae4 100644
+--- a/libs/components/src/table/v2/bit-table-toolbar.component.ts
++++ b/libs/components/src/table/v2/bit-table-toolbar.component.ts
+@@ -1,3 +1,4 @@
++import { createFlexibleConnectedPositionStrategy } from "@angular/cdk/overlay";
+ import { DOCUMENT } from "@angular/common";
+ import {
+   ChangeDetectionStrategy,
+@@ -26,7 +27,7 @@ import { BerryComponent } from "../../berry/berry.component";
+ import { ButtonModule } from "../../button";
+ import { ButtonGroupComponent, ButtonGroupOrientation } from "../../button-group";
+ import { ChipGroupComponent, ChipGroupItem } from "../../chips";
+-import { DialogRef, DialogService } from "../../dialog";
++import { DESKTOP_DIALOGS, DialogRef, DialogService } from "../../dialog";
+ import {
+   FilterDialogComponent,
+   FilterDialogParams,
+@@ -34,6 +35,7 @@ import {
+ import { FILTER_PRESENTER, selectionCount } from "../../filter-menu/filter-tokens";
+ import { IconButtonModule } from "../../icon-button";
+ import { CollapseOnScrollDirective } from "../../layout/collapse-on-scroll.directive";
++import { defaultPositions } from "../../menu/default-positions";
+ import {
+   OverflowItemDirective,
+   OverflowListDirective,
+@@ -176,6 +178,7 @@ export class BitTableToolbarComponent {
+   private readonly filterChipsEl = viewChild("filterChips", { read: ElementRef<HTMLElement> });
+   private readonly injector = inject(Injector);
+   private readonly document = inject(DOCUMENT);
++  private readonly desktop = inject(DESKTOP_DIALOGS, { optional: true });
+   private readonly activeChipRow = viewChild<ElementRef<HTMLElement>>("activeChipRow");
+ 
+   /** The host, not the filter row: a search-only toolbar hides that row. */
+@@ -352,11 +355,14 @@ export class BitTableToolbarComponent {
+       const open = this.filterDialogOpen();
+       const canOpen = this.showFilterTrigger();
+       const settled = this.collapseSettled();
++      const anchor = this.desktop ? this.filterButton() : undefined;
+       untracked(() => {
+         const ref = this.dialogRef();
+         if (open && !ref) {
+           if (canOpen) {
+-            this.showFilterDialog();
++            if (!this.desktop || anchor) {
++              this.showFilterDialog(anchor);
++            }
+           } else if (settled) {
+             // No trigger could have opened it, so drop the state rather than let it open later.
+             this.filterDialogOpen.set(false);
+@@ -433,10 +439,20 @@ export class BitTableToolbarComponent {
+     this.filterDialogOpen.set(true);
+   }
+ 
+-  private showFilterDialog(): void {
++  private showFilterDialog(anchor?: ElementRef<HTMLElement>): void {
+     const ref = this.dialogService.open<unknown, FilterDialogParams, FilterDialogComponent>(
+       FilterDialogComponent,
+-      { data: { filters: this.filters } },
++      {
++        data: { filters: this.filters, anchored: !!anchor },
++        ...(anchor && {
++          positionStrategy: createFlexibleConnectedPositionStrategy(this.injector, anchor)
++            .withPositions(defaultPositions.filter((position) => position.originX === "end"))
++            .withGrowAfterOpen(true)
++            .withViewportMargin(8),
++          restoreFocus: anchor.nativeElement,
++          backdropClass: "cdk-overlay-transparent-backdrop",
++        }),
++      },
+     );
+     this.dialogRef.set(ref);
+ 

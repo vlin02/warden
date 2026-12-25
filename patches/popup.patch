@@ -1,0 +1,643 @@
+diff --git a/apps/browser/src/manifest.v3.json b/apps/browser/src/manifest.v3.json
+index 1e83be1ac6f93fb59516ca560f6662e4520466c6..5439b426849736448df271e1e774aaa292b4d0df 100644
+--- a/apps/browser/src/manifest.v3.json
++++ b/apps/browser/src/manifest.v3.json
+@@ -2,12 +2,10 @@
+   "manifest_version": 3,
+   "minimum_chrome_version": "134.0",
+   "name": "__MSG_extName__",
+-  "short_name": "Bitwarden",
++  "short_name": "Warden",
+   "version": "2026.11.2",
+-  "description": "__MSG_extDesc__",
++  "description": "A bit better warden",
+   "default_locale": "en",
+-  "author": "Bitwarden Inc.",
+-  "homepage_url": "https://bitwarden.com",
+   "icons": {
+     "16": "images/icon16.png",
+     "32": "images/icon32.png",
+@@ -27,8 +25,8 @@
+       "all_frames": true,
+       "css": ["content/autofill.css"],
+       "js": ["content/trigger-autofill-script-injection.js"],
+-      "matches": ["*://*/*", "file:///*"],
+-      "exclude_matches": ["*://*/*.xml*", "file:///*.xml*"],
++      "matches": ["*://*/*"],
++      "exclude_matches": ["*://*/*.xml*"],
+       "run_at": "document_start"
+     }
+   ],
+@@ -43,7 +41,7 @@
+       "19": "images/icon19.png",
+       "38": "images/icon38.png"
+     },
+-    "default_title": "Bitwarden",
++    "default_title": "Warden",
+     "default_popup": "popup/index.html"
+   },
+   "permissions": [
+@@ -179,7 +177,7 @@
+     }
+   },
+   "__firefox__sidebar_action": {
+-    "default_title": "Bitwarden",
++    "default_title": "Warden",
+     "default_panel": "popup/index.html?uilocation=sidebar",
+     "default_icon": "images/icon19.png",
+     "open_at_install": false
+@@ -189,7 +187,7 @@
+   },
+   "__firefox__storage": null,
+   "__opera__sidebar_action": {
+-    "default_title": "Bitwarden",
++    "default_title": "Warden",
+     "default_panel": "popup/index.html?uilocation=sidebar",
+     "default_icon": "images/icon19.png",
+     "open_at_install": false,
+diff --git a/apps/browser/src/platform/offscreen-document/index.html b/apps/browser/src/platform/offscreen-document/index.html
+index 78c828043e556a19892e8273976c1045760e95a5..23511231576da2a314664190171d4afb7190ec57 100644
+--- a/apps/browser/src/platform/offscreen-document/index.html
++++ b/apps/browser/src/platform/offscreen-document/index.html
+@@ -7,7 +7,7 @@
+       content="width=device-width, user-scalable=no, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0"
+     />
+     <meta http-equiv="X-UA-Compatible" content="ie=edge" />
+-    <title>Bitwarden Offscreen Document</title>
++    <title>Warden Offscreen Document</title>
+   </head>
+   <body></body>
+ </html>
+diff --git a/apps/browser/src/platform/popup/layout/popup-header.component.html b/apps/browser/src/platform/popup/layout/popup-header.component.html
+index f7daa504d934548f8815856ddfb5ab3c8fa6703a..a2bc3315c89f4cdb7ed7870441c74bd22761bb79 100644
+--- a/apps/browser/src/platform/popup/layout/popup-header.component.html
++++ b/apps/browser/src/platform/popup/layout/popup-header.component.html
+@@ -6,6 +6,9 @@
+ -->
+ <ng-template #endSlot>
+   <ng-content select="[slot=end]"></ng-content>
++  <ng-container
++    *ngTemplateOutlet="tabs?.menu() ?? null; context: { $implicit: popOut() }"
++  ></ng-container>
+ </ng-template>
+ 
+ <!-- Declared once and rendered into whichever bar is live, same as `endSlot` above. -->
+diff --git a/apps/browser/src/platform/popup/layout/popup-header.component.spec.ts b/apps/browser/src/platform/popup/layout/popup-header.component.spec.ts
+index f4c7d8b309b43d5f75fefe6035f2b4eb5bbbc6e1..cf34ac4e89e586979ea152fb6b867ced9a52208c 100644
+--- a/apps/browser/src/platform/popup/layout/popup-header.component.spec.ts
++++ b/apps/browser/src/platform/popup/layout/popup-header.component.spec.ts
+@@ -241,6 +241,13 @@ describe("PopupHeaderComponent", () => {
+         expect(collapsed()).toBe(false);
+       });
+ 
++      it("keeps Back available when scrolling down", async () => {
++        fixture.componentInstance.showBackButton.set(true);
++        fixture.detectChanges();
++        await scrollTo(200);
++        expect(collapsed()).toBe(false);
++      });
++
+       it("hides the title bar when scrolling down", async () => {
+         await scrollTo(200);
+ 
+diff --git a/apps/browser/src/platform/popup/layout/popup-header.component.ts b/apps/browser/src/platform/popup/layout/popup-header.component.ts
+index 255081218985386d2d16e40f9b152d404124df11..7fd4608fc9a72c0cc43e1bc012bf7dac9b2ff478 100644
+--- a/apps/browser/src/platform/popup/layout/popup-header.component.ts
++++ b/apps/browser/src/platform/popup/layout/popup-header.component.ts
+@@ -5,6 +5,7 @@ import {
+   ElementRef,
+   booleanAttribute,
+   computed,
++  contentChild,
+   effect,
+   inject,
+   input,
+@@ -32,6 +33,8 @@ import {
+   TypographyModule,
+ } from "@bitwarden/components";
+ 
++import { PopOutComponent } from "../components/pop-out.component";
++import { WARDEN_MENU } from "./warden-menu";
+ import { PopupRouterCacheService } from "../view-cache/popup-router-cache.service";
+ 
+ import { PopupPageComponent } from "./popup-page.component";
+@@ -50,6 +53,8 @@ import { PopupPageComponent } from "./popup-page.component";
+   changeDetection: ChangeDetectionStrategy.OnPush,
+ })
+ export class PopupHeaderComponent {
++  protected readonly popOut = contentChild(PopOutComponent);
++  protected readonly tabs = inject(WARDEN_MENU, { optional: true });
+   private readonly popupRouterCacheService = inject(PopupRouterCacheService);
+   private readonly scrollCollapse = inject(ScrollCollapseService);
+   private readonly scrollLayout = inject(ScrollLayoutService);
+@@ -124,11 +129,15 @@ export class PopupHeaderComponent {
+    */
+   private readonly region: CollapseRegion = { height: this.height };
+ 
++  private readonly canCollapse = computed(
++    () => this.vfo1Enabled() && !this.hideTitleBar() && !this.showBackButton(),
++  );
++
+   constructor() {
+     // Counted only while the bar can actually collapse, so it doesn't inflate the collapsible
+     // height for the regions that can.
+     effect((onCleanup) => {
+-      if (!this.vfo1Enabled() || this.hideTitleBar()) {
++      if (!this.canCollapse()) {
+         return;
+       }
+ 
+@@ -162,8 +171,7 @@ export class PopupHeaderComponent {
+ 
+   protected readonly titleBarHidden = computed(
+     () =>
+-      this.vfo1Enabled() &&
+-      !this.hideTitleBar() &&
++      this.canCollapse() &&
+       // A restored scroll position reports `"down"` through the service.
+       this.scrollDirection() === "down",
+   );
+diff --git a/apps/browser/src/platform/popup/layout/warden-menu.ts b/apps/browser/src/platform/popup/layout/warden-menu.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..a398e7e97295a688a25877ac5bd8c59b1de238e7
+--- /dev/null
++++ b/apps/browser/src/platform/popup/layout/warden-menu.ts
+@@ -0,0 +1,5 @@
++import { InjectionToken, Signal, TemplateRef } from "@angular/core";
++
++export const WARDEN_MENU = new InjectionToken<{
++  menu: Signal<TemplateRef<unknown> | undefined>;
++}>("Warden menu");
+diff --git a/apps/browser/src/popup/app-routing.animations.ts b/apps/browser/src/popup/app-routing.animations.ts
+index 6af47934ef9bb7b75c7223de989a3a8a3f623234..a756c65fdc9ee74e18edf78d543a21331f96d1b9 100644
+--- a/apps/browser/src/popup/app-routing.animations.ts
++++ b/apps/browser/src/popup/app-routing.animations.ts
+@@ -28,7 +28,7 @@ const queryChildRoute = query("router-outlet ~ *", [style({}), animate(1, style(
+   optional: true,
+ });
+ 
+-const speedX = "0.225s";
++const speedX = "0.12s";
+ const speedY = "0.3s";
+ 
+ type TranslateDirection = "enter" | "leave";
+diff --git a/apps/browser/src/popup/app-routing.module.ts b/apps/browser/src/popup/app-routing.module.ts
+index 5f7a50230160b47179bf76ecf6de4f6f588ecc51..b773389e4de69d0e55a53af56f6c126071bef531 100644
+--- a/apps/browser/src/popup/app-routing.module.ts
++++ b/apps/browser/src/popup/app-routing.module.ts
+@@ -689,7 +689,8 @@ const routes: Routes = [
+         path: "lock",
+         canActivate: [lockGuard()],
+         data: {
+-          pageIcon: LockIcon,
++          hidePageIcon: true,
++          heroTextAlignment: "left",
+           pageTitle: {
+             key: "yourVaultIsLockedV2",
+           },
+diff --git a/apps/browser/src/popup/app.module.ts b/apps/browser/src/popup/app.module.ts
+index 7eada7f7a2e26779647a705315430eef775bd84b..0dacf3baf917a5d40b9ea8b279d87a4e54dff0e3 100644
+--- a/apps/browser/src/popup/app.module.ts
++++ b/apps/browser/src/popup/app.module.ts
+@@ -25,6 +25,10 @@ import {
+   ToastModule,
+   CalloutModule,
+   LinkModule,
++  BerryComponent,
++  IconButtonModule,
++  MenuModule,
++  SvgModule,
+ } from "@bitwarden/components";
+ import { KEEPER_SSO_TAB_MONITOR, LASTPASS_IMPORT_PAGE_FOCUS } from "@bitwarden/importer-ui";
+ import { safeProvider } from "@bitwarden/ui-common";
+@@ -91,6 +95,10 @@ import "../platform/popup/locales";
+     ExtensionAnonLayoutWrapperComponent,
+     CalloutModule,
+     LinkModule,
++    BerryComponent,
++    IconButtonModule,
++    MenuModule,
++    SvgModule,
+   ],
+   declarations: [AppComponent, TabsV2Component],
+   exports: [CalloutModule],
+diff --git a/apps/browser/src/popup/index.ejs b/apps/browser/src/popup/index.ejs
+index 20b79b6f067911ab418bce3e70f05562e895e702..3a0ebf7c37f232e2045d83fb569ca84ceac065d3 100644
+--- a/apps/browser/src/popup/index.ejs
++++ b/apps/browser/src/popup/index.ejs
+@@ -3,7 +3,7 @@
+   <head>
+     <meta charset="UTF-8" />
+     <meta name="viewport" content="width=device-width, initial-scale=1" />
+-    <title>Bitwarden</title>
++    <title>Warden</title>
+     <base href="" />
+   </head>
+   <body>
+diff --git a/apps/browser/src/popup/scss/index.ts b/apps/browser/src/popup/scss/index.ts
+index abb62fa0dd29b1ee7dd2b0069d69b399199d0f37..b04f3887186974450c2c6b67f18191edf30e76a7 100644
+--- a/apps/browser/src/popup/scss/index.ts
++++ b/apps/browser/src/popup/scss/index.ts
+@@ -1,4 +1,3 @@
+-// eslint-disable-next-line @typescript-eslint/no-require-imports
+-require("./popup.scss");
+-// eslint-disable-next-line @typescript-eslint/no-require-imports
+-require("./tailwind.css");
++import "./popup.scss";
++import "./tailwind.css";
++import "./warden.css";
+diff --git a/apps/browser/src/popup/services/services.module.ts b/apps/browser/src/popup/services/services.module.ts
+index f5f591e3cbdbb4b69647d0751645ce0745884336..83951a2e67bd69951989203543c7305d6cd31d3e 100644
+--- a/apps/browser/src/popup/services/services.module.ts
++++ b/apps/browser/src/popup/services/services.module.ts
+@@ -158,6 +158,7 @@ import { TotpService } from "@bitwarden/common/vault/services/totp.service";
+ import {
+   AnonLayoutWrapperDataService,
+   CompactModeService,
++  DESKTOP_DIALOGS,
+   DialogService,
+   ToastService,
+ } from "@bitwarden/components";
+@@ -308,9 +309,14 @@ const safeProviders: SafeProvider[] = [
+     ],
+   }),
+   safeProvider(DebounceNavigationService),
++  safeProvider({ provide: DESKTOP_DIALOGS, useValue: true }),
+   safeProvider(DialogService),
+   safeProvider(PopupCloseWarningService),
+-  safeProvider(InlineMenuFieldQualificationService),
++  safeProvider({
++    provide: InlineMenuFieldQualificationService,
++    useFactory: () => new InlineMenuFieldQualificationService(),
++    deps: [],
++  }),
+   safeProvider({
+     provide: DEFAULT_VAULT_TIMEOUT,
+     useValue: VaultTimeoutStringType.OnRestart,
+diff --git a/apps/browser/src/popup/tabs-v2.component.html b/apps/browser/src/popup/tabs-v2.component.html
+index bde3aaa3d31806d74866a401e2253f20f8b68674..03ee4af2191f75cc10d2aff254bf4775d9ad35cf 100644
+--- a/apps/browser/src/popup/tabs-v2.component.html
++++ b/apps/browser/src/popup/tabs-v2.component.html
+@@ -1,3 +1,47 @@
+-<popup-tab-navigation [navButtons]="navButtons$ | async">
++<popup-tab-navigation>
+   <router-outlet></router-outlet>
+ </popup-tab-navigation>
++
++<ng-template #menu let-popOut>
++  <button
++    type="button"
++    bitIconButton="bwi-ellipsis-v"
++    size="small"
++    buttonType="subtleGhost"
++    [label]="'moreOptionsLabel' | i18n: 'Warden'"
++    [bitMenuTriggerFor]="destinations"
++    menuPosition="below-end"
++    [class.warden-menu-popout]="popOut?.show"
++    data-testid="warden-menu"
++  ></button>
++  <bit-menu #destinations class="tw-hidden">
++    @for (button of navButtons$ | async; track button.page) {
++      <a
++        bitMenuItem
++        [routerLink]="button.page"
++        routerLinkActive="tw-font-semibold tw-text-fg-brand"
++        #active="routerLinkActive"
++        ariaCurrentWhenActive="page"
++        [attr.aria-label]="
++          button.showBerry ? ('labelWithNotification' | i18n: (button.label | i18n)) : null
++        "
++      >
++        <bit-svg
++          slot="start"
++          [content]="active.isActive ? button.iconActive : button.icon"
++          aria-hidden="true"
++        ></bit-svg>
++        {{ button.label | i18n }}
++        @if (button.showBerry) {
++          <bit-berry slot="end" type="status" variant="danger"></bit-berry>
++        }
++      </a>
++    }
++    @if (popOut?.show) {
++      <button type="button" bitMenuItem (click)="popOut.expand()">
++        <i slot="start" class="bwi bwi-popout" aria-hidden="true"></i>
++        {{ "popOutNewWindow" | i18n }}
++      </button>
++    }
++  </bit-menu>
++</ng-template>
+diff --git a/apps/browser/src/popup/tabs-v2.component.spec.ts b/apps/browser/src/popup/tabs-v2.component.spec.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..a42b658618ca835f1eb3706eb01ddf6808b5af58
+--- /dev/null
++++ b/apps/browser/src/popup/tabs-v2.component.spec.ts
+@@ -0,0 +1,132 @@
++import { CommonModule } from "@angular/common";
++import { Component, signal } from "@angular/core";
++import { TestBed } from "@angular/core/testing";
++import { provideRouter, Router, RouterModule } from "@angular/router";
++import { RouterTestingHarness } from "@angular/router/testing";
++import { of } from "rxjs";
++
++import { JslibModule } from "@bitwarden/angular/jslib.module";
++import { NudgesService } from "@bitwarden/angular/vault";
++import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
++import { AutofillSettingsServiceAbstraction } from "@bitwarden/common/autofill/services/autofill-settings.service";
++import { ConfigService } from "@bitwarden/common/platform/abstractions/config/config.service";
++import { PlatformUtilsService } from "@bitwarden/common/platform/abstractions/platform-utils.service";
++import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
++import {
++  BerryComponent,
++  I18nMockService,
++  IconButtonModule,
++  MenuModule,
++  SvgModule,
++} from "@bitwarden/components";
++import { SendPolicyService } from "@bitwarden/send-ui";
++import { VAULT_BASE_ROUTE } from "@bitwarden/vault";
++
++import { HealthAccessService } from "../dirt/health/popup/services/health-access.service";
++import { PopOutComponent } from "../platform/popup/components/pop-out.component";
++import { PopupHeaderComponent } from "../platform/popup/layout/popup-header.component";
++import { PopupPageComponent } from "../platform/popup/layout/popup-page.component";
++import { PopupTabNavigationComponent } from "../platform/popup/layout/popup-tab-navigation.component";
++import { PopupRouterCacheService } from "../platform/popup/view-cache/popup-router-cache.service";
++import { VaultPopupListTableFiltersService } from "../vault/popup/services/vault-popup-list-table-filters.service";
++
++import { TabsV2Component } from "./tabs-v2.component";
++
++@Component({
++  imports: [PopupHeaderComponent, PopOutComponent],
++  template: `<popup-header pageTitle="Test">
++    <ng-container slot="end"><app-pop-out /><span id="avatar"></span></ng-container>
++  </popup-header>`,
++})
++class Page {}
++
++it.each([true, false])(
++  "navigates from the header and honors Send policy with app bar %s",
++  async (enabled) => {
++    TestBed.configureTestingModule({
++      declarations: [TabsV2Component],
++      imports: [
++        CommonModule,
++        JslibModule,
++        RouterModule,
++        PopupTabNavigationComponent,
++        IconButtonModule,
++        MenuModule,
++        SvgModule,
++        BerryComponent,
++      ],
++      providers: [
++        provideRouter([
++          {
++            path: "tabs",
++            component: TabsV2Component,
++            children: [
++              { path: "vault", component: Page },
++              { path: "generator", component: Page },
++            ],
++          },
++        ]),
++        { provide: ConfigService, useValue: { getFeatureFlag$: () => of(enabled) } },
++        { provide: PlatformUtilsService, useValue: { isFirefox: () => false } },
++        { provide: PopupPageComponent, useValue: { isScrolled: signal(false) } },
++        { provide: PopupRouterCacheService, useValue: {} },
++        {
++          provide: I18nService,
++          useValue: new I18nMockService({
++            popOutNewWindow: "Open in new window",
++            appLogoLabel: "Warden",
++            moreOptionsLabel: "More options, Warden",
++            vault: "Vault",
++            generator: "Generator",
++            settings: "Settings",
++            send: "Send",
++          }),
++        },
++        { provide: AccountService, useValue: { activeAccount$: of({ id: "user" }) } },
++        { provide: NudgesService, useValue: { hasActiveBadges$: () => of(false) } },
++        {
++          provide: AutofillSettingsServiceAbstraction,
++          useValue: { showClipboardSettingUpdateNotification$: of(false) },
++        },
++        {
++          provide: HealthAccessService,
++          useValue: {
++            healthNavButton$: () => of(undefined),
++            healthEnabled$: () => of(false),
++            healthHasBeenOpened$: () => of(true),
++          },
++        },
++        { provide: SendPolicyService, useValue: { disableSend$: of(!enabled) } },
++        {
++          provide: VaultPopupListTableFiltersService,
++          useValue: { cachedVaultScopeId: signal(null), cachedVaultScopeCollection: signal(null) },
++        },
++        { provide: VAULT_BASE_ROUTE, useValue: "/tabs/vault" },
++      ],
++    });
++    const harness = await RouterTestingHarness.create("/tabs/vault");
++    harness.detectChanges();
++    const root = harness.routeNativeElement!;
++    expect(root.querySelector("footer")).toBeNull();
++    const menu = root.querySelector<HTMLButtonElement>('[data-testid="warden-menu"]')!;
++    expect(menu.classList.contains("warden-menu-popout")).toBe(true);
++    expect(menu.previousElementSibling?.id).toBe("avatar");
++    expect(menu.querySelector(".bwi-ellipsis-v")).toBeTruthy();
++    expect(root.querySelectorAll('[data-testid="warden-menu"]')).toHaveLength(1);
++    menu.click();
++    harness.detectChanges();
++    await harness.fixture.whenStable();
++    expect(document.querySelector("button[bitMenuItem]")?.textContent).toContain(
++      "Open in new window",
++    );
++    const links = Array.from(document.querySelectorAll<HTMLAnchorElement>("a[bitMenuItem]"));
++    expect(links.map((link) => link.textContent?.trim())).toEqual(
++      enabled ? ["Vault", "Generator", "Send", "Settings"] : ["Vault", "Generator", "Settings"],
++    );
++    links[1].click();
++    await harness.fixture.whenStable();
++    harness.detectChanges();
++    expect(TestBed.inject(Router).url).toBe("/tabs/generator");
++    expect(root.querySelector('[data-testid="warden-menu"]')).toBeTruthy();
++  },
++);
+diff --git a/apps/browser/src/popup/tabs-v2.component.ts b/apps/browser/src/popup/tabs-v2.component.ts
+index c204fa62d796f621981fcbe6784ac2c85f219fca..cac19f78072a68734dd3287ce2bb9578732c47a5 100644
+--- a/apps/browser/src/popup/tabs-v2.component.ts
++++ b/apps/browser/src/popup/tabs-v2.component.ts
+@@ -1,4 +1,4 @@
+-import { Component, inject } from "@angular/core";
++import { Component, inject, TemplateRef, viewChild } from "@angular/core";
+ import { toObservable } from "@angular/core/rxjs-interop";
+ import { combineLatest, map, Observable, startWith, switchMap } from "rxjs";
+ 
+@@ -26,6 +26,7 @@ import {
+ } from "@bitwarden/vault";
+ 
+ import { HealthAccessService } from "../dirt/health/popup/services/health-access.service";
++import { WARDEN_MENU } from "../platform/popup/layout/warden-menu";
+ import { VaultPopupListTableFiltersService } from "../vault/popup/services/vault-popup-list-table-filters.service";
+ 
+ // FIXME(https://bitwarden.atlassian.net/browse/CL-764): Migrate to OnPush
+@@ -34,8 +35,11 @@ import { VaultPopupListTableFiltersService } from "../vault/popup/services/vault
+   selector: "app-tabs-v2",
+   templateUrl: "./tabs-v2.component.html",
+   standalone: false,
++  providers: [{ provide: WARDEN_MENU, useExisting: TabsV2Component }],
+ })
+ export class TabsV2Component {
++  readonly menu = viewChild<TemplateRef<unknown>>("menu");
++
+   constructor(
+     private nudgesService: NudgesService,
+     private accountService: AccountService,
+diff --git a/apps/browser/src/sidepanel-disabled.html b/apps/browser/src/sidepanel-disabled.html
+index 9be48e64875cd7ba9be5c4ac28fe9eef53cca625..0921d57c3dae9092a34678b1767d3ee0f57622f9 100644
+--- a/apps/browser/src/sidepanel-disabled.html
++++ b/apps/browser/src/sidepanel-disabled.html
+@@ -2,7 +2,7 @@
+ <html lang="en">
+   <head>
+     <meta charset="utf-8" />
+-    <title>Bitwarden</title>
++    <title>Warden</title>
+   </head>
+   <body></body>
+ </html>
+diff --git a/apps/browser/src/tools/popup/send-v2/send-v2.component.html b/apps/browser/src/tools/popup/send-v2/send-v2.component.html
+index a8e8960046f4f5d2c95e70706dd267ed1c23a067..5db1eb0e69d02c6b28b637fe01479bcc283f73fe 100644
+--- a/apps/browser/src/tools/popup/send-v2/send-v2.component.html
++++ b/apps/browser/src/tools/popup/send-v2/send-v2.component.html
+@@ -2,9 +2,6 @@
+   [hideOverflow]="showSkeletonsLoaders$ | async"
+   [collapseAboveScrollArea]="vfo1Enabled()"
+ >
+-  @if (!sendsDisabled() && vfo1Enabled()) {
+-    <app-send-fab slot="floating-action"></app-send-fab>
+-  }
+   <popup-header slot="header" [pageTitle]="'send' | i18n">
+     @if (vfo1Enabled()) {
+       <span slot="title-end" class="tw-text-sm">
+@@ -12,6 +9,9 @@
+       </span>
+     }
+     <ng-container slot="end">
++      @if (!sendsDisabled() && vfo1Enabled()) {
++        <app-send-fab></app-send-fab>
++      }
+       @if (!sendsDisabled() && !vfo1Enabled()) {
+         <tools-new-send-dropdown></tools-new-send-dropdown>
+       }
+diff --git a/apps/browser/src/tools/popup/settings/about-dialog/about-dialog.component.html b/apps/browser/src/tools/popup/settings/about-dialog/about-dialog.component.html
+index af68959fe5dc53066a68b19960f5d40ee317544e..2ff0f9295a095943456ffda60b6363df1911aa41 100644
+--- a/apps/browser/src/tools/popup/settings/about-dialog/about-dialog.component.html
++++ b/apps/browser/src/tools/popup/settings/about-dialog/about-dialog.component.html
+@@ -1,9 +1,10 @@
+ <bit-simple-dialog>
+   <div bitDialogIcon>
+-    <i class="bwi bwi-shield bwi-3x" aria-hidden="true"></i>
++    <img src="../images/icon48.png" width="48" height="48" alt="" />
+   </div>
+-  <div bitDialogTitle>Bitwarden</div>
++  <div bitDialogTitle>Warden</div>
+   <div bitDialogContent>
++    <p>Independent fork of Bitwarden® Password Manager, modified December 24, 2026.</p>
+     <p>&copy; Bitwarden Inc. 2015-{{ year }}</p>
+ 
+     <div #version>
+diff --git a/apps/browser/src/tools/popup/settings/about-page/about-page-v2.component.html b/apps/browser/src/tools/popup/settings/about-page/about-page-v2.component.html
+index b1c8bec7f7365d02dd61b63fd677425aa2556ff3..fbd6b3ce923f30237b53428b36fb704d20862986 100644
+--- a/apps/browser/src/tools/popup/settings/about-page/about-page-v2.component.html
++++ b/apps/browser/src/tools/popup/settings/about-page/about-page-v2.component.html
+@@ -28,11 +28,5 @@
+         <i slot="end" class="bwi bwi-external-link" aria-hidden="true"></i>
+       </button>
+     </bit-item>
+-    <bit-item>
+-      <button type="button" bit-item-content (click)="rate()">
+-        {{ "rateExtension" | i18n }}
+-        <i slot="end" class="bwi bwi-external-link" aria-hidden="true"></i>
+-      </button>
+-    </bit-item>
+   </bit-item-group>
+ </popup-page>
+diff --git a/apps/browser/src/tools/popup/settings/about-page/about-page-v2.component.ts b/apps/browser/src/tools/popup/settings/about-page/about-page-v2.component.ts
+index 74aae4ebd0aa437c5d220587661baed6a59ca6d7..9af824eba0ee2541a6a79bfc8f9b3098ec27ba11 100644
+--- a/apps/browser/src/tools/popup/settings/about-page/about-page-v2.component.ts
++++ b/apps/browser/src/tools/popup/settings/about-page/about-page-v2.component.ts
+@@ -3,9 +3,7 @@ import { Component } from "@angular/core";
+ import { RouterModule } from "@angular/router";
+ import { firstValueFrom } from "rxjs";
+ 
+-import { DeviceType } from "@bitwarden/common/enums";
+ import { EnvironmentService } from "@bitwarden/common/platform/abstractions/environment.service";
+-import { PlatformUtilsService } from "@bitwarden/common/platform/abstractions/platform-utils.service";
+ import { CenterPositionStrategy, DialogService, ItemModule } from "@bitwarden/components";
+ import { TroubleshootingDialogComponent } from "@bitwarden/logging-angular";
+ import { I18nPipe } from "@bitwarden/ui-common";
+@@ -16,22 +14,6 @@ import { PopupHeaderComponent } from "../../../../platform/popup/layout/popup-he
+ import { PopupPageComponent } from "../../../../platform/popup/layout/popup-page.component";
+ import { AboutDialogComponent } from "../about-dialog/about-dialog.component";
+ 
+-const RateUrls = {
+-  [DeviceType.ChromeExtension]:
+-    "https://chromewebstore.google.com/detail/bitwarden-free-password-m/nngceckbapebfimnlniiiahkandclblb/reviews",
+-  [DeviceType.FirefoxExtension]:
+-    "https://addons.mozilla.org/en-US/firefox/addon/bitwarden-password-manager/#reviews",
+-  [DeviceType.OperaExtension]:
+-    "https://addons.opera.com/en/extensions/details/bitwarden-free-password-manager/#feedback-container",
+-  [DeviceType.EdgeExtension]:
+-    "https://microsoftedge.microsoft.com/addons/detail/jbkfoedolllekgbhcbcoahefnbanhhlh",
+-  [DeviceType.VivaldiExtension]:
+-    "https://chromewebstore.google.com/detail/bitwarden-free-password-m/nngceckbapebfimnlniiiahkandclblb/reviews",
+-  [DeviceType.SafariExtension]: "https://apps.apple.com/app/bitwarden/id1352778147",
+-  [DeviceType.DuckDuckGoExtension]:
+-    "https://chromewebstore.google.com/detail/bitwarden-free-password-m/nngceckbapebfimnlniiiahkandclblb/reviews",
+-};
+-
+ // FIXME(https://bitwarden.atlassian.net/browse/CL-764): Migrate to OnPush
+ // eslint-disable-next-line @angular-eslint/prefer-on-push-component-change-detection
+ @Component({
+@@ -50,7 +32,6 @@ export class AboutPageV2Component {
+   constructor(
+     private dialogService: DialogService,
+     private environmentService: EnvironmentService,
+-    private platformUtilsService: PlatformUtilsService,
+   ) {}
+ 
+   about() {
+@@ -88,17 +69,4 @@ export class AboutPageV2Component {
+       await BrowserApi.createNewTab(url);
+     }
+   }
+-
+-  async rate() {
+-    const confirmed = await this.dialogService.openSimpleDialog({
+-      title: { key: "continueToBrowserExtensionStore" },
+-      content: { key: "continueToBrowserExtensionStoreDesc" },
+-      type: "info",
+-      acceptButtonText: { key: "continue" },
+-    });
+-    if (confirmed) {
+-      const deviceType = this.platformUtilsService.getDevice();
+-      await BrowserApi.createNewTab((RateUrls as any)[deviceType]);
+-    }
+-  }
+ }
+diff --git a/libs/tools/send/send-ui/src/send-table-v2/send-table-v2.component.html b/libs/tools/send/send-ui/src/send-table-v2/send-table-v2.component.html
+index fda120fda0b45b0e246677827ae67a6b5e105747..c2aaf8797ee7e56b500dc77d949bb5b02d31e1e8 100644
+--- a/libs/tools/send/send-ui/src/send-table-v2/send-table-v2.component.html
++++ b/libs/tools/send/send-ui/src/send-table-v2/send-table-v2.component.html
+@@ -10,7 +10,7 @@
+   [loading]="!sends()"
+   [displayedColumns]="displayedColumns()"
+ >
+-  <bit-table-toolbar bitCollapseOnScroll>
++  <bit-table-toolbar [bitCollapseOnScroll]="presentation() !== 'list'">
+     <bit-search class="tw-flex-1" [placeholder]="'search' | i18n" />
+     @if (!disableSend() && showCreateButtons()) {
+       <tools-new-send-dropdown-v2 buttonType="primary" (addSend)="onAddSend($event)" slot="end" />

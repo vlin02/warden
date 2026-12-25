@@ -1,0 +1,1537 @@
+diff --git a/apps/browser/src/autofill/fido2/background/fido2.background.spec.ts b/apps/browser/src/autofill/fido2/background/fido2.background.spec.ts
+index 1ec1cdfddecbd285feaf0d676a17928db4d128f1..a0758fe1743142caf10f6cdb2405a7b7486a0aad 100644
+--- a/apps/browser/src/autofill/fido2/background/fido2.background.spec.ts
++++ b/apps/browser/src/autofill/fido2/background/fido2.background.spec.ts
+@@ -1,5 +1,5 @@
+ import { mock, MockProxy } from "jest-mock-extended";
+-import { BehaviorSubject } from "rxjs";
++import { BehaviorSubject, Subject } from "rxjs";
+ 
+ import { AuthService } from "@bitwarden/common/auth/abstractions/auth.service";
+ import { AuthenticationStatus } from "@bitwarden/common/auth/enums/authentication-status";
+@@ -30,7 +30,11 @@ import { BrowserScriptInjectorService } from "../../../platform/services/browser
+ import { AbortManager } from "../../../vault/background/abort-manager";
+ import { Fido2ContentScript, Fido2ContentScriptId } from "../enums/fido2-content-script.enum";
+ import { Fido2PortName } from "../enums/fido2-port-name.enum";
+-import { BrowserFido2ParentWindowReference } from "../services/browser-fido2-user-interface.service";
++import {
++  BrowserFido2MessageTypes,
++  BrowserFido2UserInterfaceSession,
++  BrowserFido2ParentWindowReference,
++} from "../services/browser-fido2-user-interface.service";
+ 
+ import { Fido2ExtensionMessage } from "./abstractions/fido2.background";
+ import { Fido2Background } from "./fido2.background";
+@@ -136,31 +140,185 @@ describe("Fido2Background", () => {
+     jest.clearAllMocks();
+   });
+ 
+-  describe("handleAuthStatusUpdate", () => {
+-    let updateContentScriptRegistrationSpy: jest.SpyInstance;
++  it("tolerates an absent previous popout only for optional messages", async () => {
++    const missing = new Error("Could not establish connection. Receiving end does not exist.");
++    const send = jest.spyOn(BrowserApi, "sendMessage").mockRejectedValue(missing);
++    try {
++      const sessionId = "sample";
++      for (const type of [
++        BrowserFido2MessageTypes.NewSessionCreatedRequest,
++        BrowserFido2MessageTypes.AbortRequest,
++      ] as const) {
++        await expect(
++          BrowserFido2UserInterfaceSession.sendMessage({ type, sessionId }),
++        ).resolves.toBeUndefined();
++      }
++      await expect(
++        BrowserFido2UserInterfaceSession.sendMessage({
++          type: BrowserFido2MessageTypes.ConnectResponse,
++          sessionId,
++        }),
++      ).rejects.toBe(missing);
++      send.mockRejectedValueOnce(new Error("unexpected"));
++      await expect(
++        BrowserFido2UserInterfaceSession.sendMessage({
++          type: BrowserFido2MessageTypes.AbortRequest,
++          sessionId,
++        }),
++      ).rejects.toThrow("unexpected");
++    } finally {
++      send.mockRestore();
++    }
++  });
++
++  it("handles required delivery failures, synchronous replies and closure without leaking listeners", async () => {
++    const messages = new Subject<unknown>();
++    const listener = jest.spyOn(BrowserApi, "messageListener$").mockReturnValue(messages);
++    const send = jest.spyOn(BrowserApi, "sendMessage").mockResolvedValue(undefined);
++    try {
++      const session = await BrowserFido2UserInterfaceSession.create(authServiceMock, true, {
++        ...tabMock,
++        requestFrameUrl: tabMock.url,
++      });
++      const sessionId = session.sessionId;
++      messages.next({ type: BrowserFido2MessageTypes.ConnectResponse, sessionId });
++      const pick = () => session.pickCredential({ cipherIds: ["sample"], userVerification: false });
++      const missing = new Error("Could not establish connection. Receiving end does not exist.");
++      send.mockRejectedValueOnce(missing);
++      await expect(pick()).rejects.toBe(missing);
++      const response = {
++        type: BrowserFido2MessageTypes.PickCredentialResponse,
++        cipherId: "sample",
++        userVerified: false,
++      };
++      send.mockImplementationOnce(async () => {
++        messages.next({ ...response, sessionId: "other", cipherId: "wrong" });
++        messages.next({ ...response, sessionId });
++      });
++      await expect(pick()).resolves.toEqual({ cipherId: "sample", userVerified: false });
++      send.mockReturnValueOnce(new Promise(() => {}));
++      const pending = pick();
++      session["destroy$"].next();
++      await expect(pending).rejects.toThrow("was closed");
++      expect(messages.observed).toBe(false);
++    } finally {
++      listener.mockRestore();
++      send.mockRestore();
++    }
++  });
++
++  const ids = Object.values(Fido2ContentScriptId);
++  const pair = ids.map((id) => ({
++    id,
++    matches: sharedRegistrationOptions.matches,
++    js: ["script.js"],
++  }));
++
++  describe("passkey script registration", () => {
++    const lookup = jest.spyOn(BrowserApi, "getRegisteredContentScriptsMv3");
++    const register = jest.spyOn(BrowserApi, "registerContentScriptsMv3");
++    const unregister = jest.spyOn(BrowserApi, "unregisterContentScriptsMv3");
+ 
+     beforeEach(() => {
+-      updateContentScriptRegistrationSpy = jest
+-        .spyOn(fido2Background as any, "updateContentScriptRegistration")
+-        .mockImplementation();
++      isManifestVersionSpy.mockImplementation((version) => version === 3);
++      lookup.mockResolvedValue([]);
++      tabsQuerySpy.mockResolvedValue([tabMock]);
+     });
+ 
+-    it("skips triggering the passkeys settings update if the user is logged out", async () => {
++    it("waits for sign-in and reconciles once across lock and unlock", async () => {
+       activeAccountStatusMock$.next(AuthenticationStatus.LoggedOut);
++      fido2Background.init();
++      await flushPromises();
++      expect(lookup).not.toHaveBeenCalled();
++      activeAccountStatusMock$.next(AuthenticationStatus.Locked);
++      activeAccountStatusMock$.next(AuthenticationStatus.Unlocked);
++      enablePasskeysMock$.next(true);
++      await flushPromises();
++      expect(lookup).toHaveBeenCalledTimes(1);
++      expect(lookup).toHaveBeenCalledWith({ ids });
++      expect(register).toHaveBeenCalledTimes(1);
++    });
+ 
++    it("keeps persistent registrations on worker restart and refreshes open tabs", async () => {
++      lookup.mockResolvedValue(pair);
+       fido2Background.init();
+       await flushPromises();
++      expect(register).not.toHaveBeenCalled();
++      expect(unregister).not.toHaveBeenCalled();
++      expect(scriptInjectorServiceMock.inject).toHaveBeenCalledTimes(2);
++      activeAccountStatusMock$.next(AuthenticationStatus.LoggedOut);
++      activeAccountStatusMock$.next(AuthenticationStatus.Unlocked);
++      await flushPromises();
++      expect(lookup).toHaveBeenCalledTimes(2);
++    });
+ 
+-      expect(updateContentScriptRegistrationSpy).not.toHaveBeenCalled();
++    it("repairs a partial registration", async () => {
++      lookup.mockResolvedValue([pair[0]]);
++      fido2Background.init();
++      await flushPromises();
++      expect(register).toHaveBeenCalledWith([expect.objectContaining({ id: ids[1] })]);
+     });
+ 
+-    it("triggers the passkeys setting update if the user is logged in", async () => {
+-      activeAccountStatusMock$.next(AuthenticationStatus.Unlocked);
++    it("removes only the registered passkey script when disabled", async () => {
++      lookup.mockResolvedValue([pair[1], { ...pair[0], id: "other" }]);
++      enablePasskeysMock$.next(false);
++      fido2Background.init();
++      await flushPromises();
++      expect(unregister).toHaveBeenCalledWith({ ids: [ids[1]] });
++      expect(register).not.toHaveBeenCalled();
++    });
++
++    it("never unregisters an empty list", async () => {
++      enablePasskeysMock$.next(false);
++      fido2Background.init();
++      await flushPromises();
++      expect(lookup).toHaveBeenCalled();
++      expect(unregister).not.toHaveBeenCalled();
++    });
++
++    it("serializes off and on while the first write is still pending", async () => {
++      let finish!: () => void;
++      register.mockReturnValueOnce(new Promise<void>((resolve) => (finish = resolve)));
++      lookup.mockResolvedValueOnce([]).mockResolvedValueOnce(pair).mockResolvedValueOnce([]);
++      fido2Background.init();
++      enablePasskeysMock$.next(false);
++      enablePasskeysMock$.next(true);
++      await flushPromises();
++      expect(lookup).toHaveBeenCalledTimes(1);
++      expect(unregister).not.toHaveBeenCalled();
++      finish();
++      await flushPromises();
++      expect(unregister).toHaveBeenCalledWith({ ids });
++      expect(register).toHaveBeenCalledTimes(2);
++      expect(register.mock.invocationCallOrder[1]).toBeGreaterThan(
++        unregister.mock.invocationCallOrder[0],
++      );
++    });
+ 
++    it("reports a failed write and processes the next setting", async () => {
++      const error = new Error("failed write");
++      register.mockRejectedValueOnce(error);
+       fido2Background.init();
+       await flushPromises();
++      expect(logService.error).toHaveBeenCalledWith(error);
++      expect(scriptInjectorServiceMock.inject).toHaveBeenCalledTimes(2);
++      lookup.mockResolvedValue(pair);
++      enablePasskeysMock$.next(false);
++      await flushPromises();
++      expect(unregister).toHaveBeenCalledWith({ ids });
++    });
+ 
+-      expect(updateContentScriptRegistrationSpy).toHaveBeenCalled();
++    it("tolerates a failed frame in an open tab and reports unrelated failures", async () => {
++      const error = new Error("unexpected");
++      tabsQuerySpy.mockResolvedValue([tabMock, tabMock]);
++      scriptInjectorServiceMock.inject
++        .mockRejectedValueOnce(new Error("Frame with ID 21 is showing error page"))
++        .mockResolvedValueOnce(undefined)
++        .mockRejectedValueOnce(error);
++      fido2Background.init();
++      await flushPromises();
++      expect(logService.error).toHaveBeenCalledTimes(1);
++      expect(logService.error).toHaveBeenCalledWith(error);
+     });
+   });
+ 
+@@ -168,9 +326,10 @@ describe("Fido2Background", () => {
+     let portMock!: MockProxy<chrome.runtime.Port>;
+ 
+     beforeEach(() => {
+-      jest.spyOn(fido2Background as any, "handleAuthStatusUpdate").mockImplementation();
++      enablePasskeysMock$.next(undefined);
+       fido2Background.init();
+       jest.spyOn(BrowserApi, "registerContentScriptsMv2");
++      jest.spyOn(BrowserApi, "getRegisteredContentScriptsMv3").mockResolvedValue([]);
+       jest.spyOn(BrowserApi, "registerContentScriptsMv3");
+       jest.spyOn(BrowserApi, "unregisterContentScriptsMv3");
+       portMock = createPortSpyMock(Fido2PortName.InjectedScript);
+@@ -184,6 +343,7 @@ describe("Fido2Background", () => {
+       activeAccountStatusMock$.next(AuthenticationStatus.LoggedOut);
+ 
+       enablePasskeysMock$.next(true);
++      await flushPromises();
+ 
+       expect(portMock.disconnect).not.toHaveBeenCalled();
+       expect(scriptInjectorServiceMock.inject).not.toHaveBeenCalled();
+@@ -274,7 +434,7 @@ describe("Fido2Background", () => {
+ 
+       it("unregisters the page-script.js and content-script.js content scripts when the enablePasskeys setting is set to `false`", async () => {
+         isManifestVersionSpy.mockImplementation((manifestVersion) => manifestVersion === 3);
+-
++        jest.spyOn(BrowserApi, "getRegisteredContentScriptsMv3").mockResolvedValue(pair);
+         enablePasskeysMock$.next(false);
+         await flushPromises();
+ 
+@@ -786,7 +946,7 @@ describe("Fido2Background", () => {
+     let portMock!: MockProxy<chrome.runtime.Port>;
+ 
+     beforeEach(() => {
+-      jest.spyOn(fido2Background as any, "handleAuthStatusUpdate").mockImplementation();
++      enablePasskeysMock$.next(undefined);
+       fido2Background.init();
+       portMock = createPortSpyMock(Fido2PortName.InjectedScript);
+       triggerRuntimeOnConnectEvent(portMock);
+diff --git a/apps/browser/src/autofill/fido2/background/fido2.background.ts b/apps/browser/src/autofill/fido2/background/fido2.background.ts
+index 4466a062d7a98eb9702688d5e1a6221524edc702..a7af664d024738ce0cbc25f6959de5f305f49f57 100644
+--- a/apps/browser/src/autofill/fido2/background/fido2.background.ts
++++ b/apps/browser/src/autofill/fido2/background/fido2.background.ts
+@@ -1,5 +1,4 @@
+-import { firstValueFrom, startWith, Subscription } from "rxjs";
+-import { pairwise } from "rxjs/operators";
++import { combineLatest, concatMap, distinctUntilChanged, filter, firstValueFrom, map } from "rxjs";
+ 
+ import { AuthService } from "@bitwarden/common/auth/abstractions/auth.service";
+ import { AuthenticationStatus } from "@bitwarden/common/auth/enums/authentication-status";
+@@ -36,7 +35,6 @@ import { PermissionsPolicyBackground } from "./permissions-policy/permissions-po
+ import { WebAuthnPermissionsPolicyFeature } from "./permissions-policy/types";
+ 
+ export class Fido2Background implements Fido2BackgroundInterface {
+-  private currentAuthStatus$: Subscription = Subscription.EMPTY;
+   private abortManager = new AbortManager();
+   private fido2ContentScriptPortsSet = new Set<chrome.runtime.Port>();
+   private activeCredentialRequests = new Set<number>();
+@@ -104,33 +102,21 @@ export class Fido2Background implements Fido2BackgroundInterface {
+     this.permissionsPolicy.init();
+     BrowserApi.messageListener("fido2.background", this.handleExtensionMessage);
+     BrowserApi.addListener(chrome.runtime.onConnect, this.handleInjectedScriptPortConnection);
+-    this.vaultSettingsService.enablePasskeys$
+-      .pipe(startWith(undefined), pairwise())
+-      .subscribe(([previous, current]) => this.handleEnablePasskeysUpdate(previous, current));
+-    this.currentAuthStatus$ = this.authService.activeAccountStatus$
+-      .pipe(startWith(undefined), pairwise())
+-      .subscribe(([_previous, current]) => {
+-        if (current !== undefined) {
+-          void this.handleAuthStatusUpdate(current);
+-        }
+-      });
+-  }
+-
+-  /**
+-   * Handles initializing the FIDO2 content scripts based on the current
+-   * authentication status. We only want to inject the FIDO2 content scripts
+-   * if the user is logged in.
+-   *
+-   * @param authStatus - The current authentication status.
+-   */
+-  private async handleAuthStatusUpdate(authStatus: AuthenticationStatus) {
+-    if (authStatus === AuthenticationStatus.LoggedOut) {
+-      return;
+-    }
+-
+-    const enablePasskeys = await this.isPasskeySettingEnabled();
+-    await this.handleEnablePasskeysUpdate(enablePasskeys, enablePasskeys);
+-    this.currentAuthStatus$.unsubscribe();
++    combineLatest([
++      this.authService.activeAccountStatus$,
++      this.vaultSettingsService.enablePasskeys$,
++    ])
++      .pipe(
++        map(([status, enabled]) =>
++          status === AuthenticationStatus.LoggedOut ? undefined : enabled,
++        ),
++        distinctUntilChanged(),
++        filter((enabled): enabled is boolean => enabled != null),
++        concatMap((enabled) =>
++          this.handleEnablePasskeysUpdate(enabled).catch((error) => this.logService.error(error)),
++        ),
++      )
++      .subscribe();
+   }
+ 
+   /**
+@@ -147,76 +133,46 @@ export class Fido2Background implements Fido2BackgroundInterface {
+         url.startsWith("http://localhost/") ||
+         url.startsWith("http://localhost:")
+       ) {
+-        void this.injectFido2ContentScripts(tab);
++        void this.injectFido2ContentScripts(tab).catch((error) => {
++          if (!BrowserApi.isUnavailableFrame(error)) {
++            this.logService.error(error);
++          }
++        });
+       }
+     }
+   }
+ 
+-  /**
+-   * Gets the user's authentication status from the auth service.
+-   */
+-  private async getAuthStatus() {
+-    return await firstValueFrom(this.authService.activeAccountStatus$);
+-  }
+-
+-  /**
+-   * Handles reacting to the enablePasskeys setting being updated. If the setting
+-   * is enabled, the FIDO2 content scripts are injected into all tabs. If the setting
+-   * is disabled, the FIDO2 content scripts will be from all tabs. This logic will
+-   * not trigger until after the first setting update.
+-   *
+-   * @param previousEnablePasskeysSetting - The previous value of the enablePasskeys setting.
+-   * @param enablePasskeys - The new value of the enablePasskeys setting.
+-   */
+-  private async handleEnablePasskeysUpdate(
+-    previousEnablePasskeysSetting: boolean | undefined,
+-    enablePasskeys: boolean | undefined,
+-  ) {
+-    if ((await this.getAuthStatus()) === AuthenticationStatus.LoggedOut) {
+-      return;
+-    }
+-
+-    if (previousEnablePasskeysSetting === undefined || enablePasskeys === undefined) {
+-      return;
+-    }
+-
++  private async handleEnablePasskeysUpdate(enabled: boolean) {
+     this.fido2ActiveRequestManager.removeAllActiveRequests();
+-    await this.updateContentScriptRegistration();
+-
+-    this.destroyLoadedFido2ContentScripts();
+-    if (enablePasskeys) {
+-      void this.injectFido2ContentScriptsInAllTabs();
++    try {
++      if (BrowserApi.isManifestVersion(2)) {
++        await this.updateMv2ContentScriptsRegistration(enabled);
++      } else {
++        await this.updateMv3ContentScriptsRegistration(enabled);
++      }
++    } catch (error) {
++      this.logService.error(error);
+     }
+-  }
+-
+-  /**
+-   * Updates the registration status of static FIDO2 content
+-   * scripts based on the enablePasskeys setting.
+-   */
+-  private async updateContentScriptRegistration() {
+-    if (BrowserApi.isManifestVersion(2)) {
+-      await this.updateMv2ContentScriptsRegistration();
+-
+-      return;
++    this.destroyLoadedFido2ContentScripts();
++    if (enabled) {
++      await this.injectFido2ContentScriptsInAllTabs();
+     }
+-
+-    await this.updateMv3ContentScriptsRegistration();
+   }
+ 
+   /**
+    * Updates the registration status of static FIDO2 content
+    * scripts based on the enablePasskeys setting for manifest v2.
+    */
+-  private async updateMv2ContentScriptsRegistration() {
+-    if (!(await this.isPasskeySettingEnabled())) {
++  private async updateMv2ContentScriptsRegistration(enabled: boolean) {
++    if (!enabled) {
+       await this.registeredContentScripts?.unregister();
+       this.registeredContentScripts = undefined;
+       return;
+     }
+ 
+-    this.registeredContentScripts = await BrowserApi.registerContentScriptsMv2({
++    this.registeredContentScripts ??= await BrowserApi.registerContentScriptsMv2({
+       js: [
+-        { file: await this.getFido2PageScriptAppendFileName() },
++        { file: Fido2ContentScript.PageScriptDelayAppend },
+         { file: Fido2ContentScript.ContentScript },
+       ],
+       ...this.sharedRegistrationOptions,
+@@ -227,28 +183,33 @@ export class Fido2Background implements Fido2BackgroundInterface {
+    * Updates the registration status of static FIDO2 content
+    * scripts based on the enablePasskeys setting for manifest v3.
+    */
+-  private async updateMv3ContentScriptsRegistration() {
+-    if (await this.isPasskeySettingEnabled()) {
+-      void BrowserApi.registerContentScriptsMv3([
+-        {
+-          id: Fido2ContentScriptId.PageScript,
+-          js: [Fido2ContentScript.PageScript],
+-          world: "MAIN",
+-          ...this.sharedRegistrationOptions,
+-        },
+-        {
+-          id: Fido2ContentScriptId.ContentScript,
+-          js: [Fido2ContentScript.ContentScript],
+-          ...this.sharedRegistrationOptions,
+-        },
+-      ]);
+-
++  private async updateMv3ContentScriptsRegistration(enabled: boolean) {
++    const scripts: chrome.scripting.RegisteredContentScript[] = [
++      {
++        id: Fido2ContentScriptId.PageScript,
++        js: [Fido2ContentScript.PageScript],
++        world: "MAIN",
++        ...this.sharedRegistrationOptions,
++      },
++      {
++        id: Fido2ContentScriptId.ContentScript,
++        js: [Fido2ContentScript.ContentScript],
++        ...this.sharedRegistrationOptions,
++      },
++    ];
++    const registered = await BrowserApi.getRegisteredContentScriptsMv3({
++      ids: scripts.map(({ id }) => id),
++    });
++    const present = new Set(registered.map(({ id }) => id));
++    const changes = scripts.filter(({ id }) => present.has(id) !== enabled);
++    if (!changes.length) {
+       return;
+     }
+-
+-    void BrowserApi.unregisterContentScriptsMv3({
+-      ids: [Fido2ContentScriptId.PageScript, Fido2ContentScriptId.ContentScript],
+-    });
++    if (enabled) {
++      await BrowserApi.registerContentScriptsMv3(changes);
++    } else {
++      await BrowserApi.unregisterContentScriptsMv3({ ids: changes.map(({ id }) => id) });
++    }
+   }
+ 
+   /**
+@@ -261,24 +222,26 @@ export class Fido2Background implements Fido2BackgroundInterface {
+     if (tabId == null) {
+       return;
+     }
+-    void this.scriptInjectorService.inject({
+-      tabId,
+-      injectDetails: { frame: "all_frames", ...this.sharedInjectionDetails },
+-      mv2Details: { file: await this.getFido2PageScriptAppendFileName() },
+-      mv3Details: {
+-        file: Fido2ContentScript.PageScript,
+-        world: chrome.scripting.ExecutionWorld.MAIN,
+-      },
+-    });
+-
+-    void this.scriptInjectorService.inject({
+-      tabId,
+-      injectDetails: {
+-        file: Fido2ContentScript.ContentScript,
+-        frame: "all_frames",
+-        ...this.sharedInjectionDetails,
+-      },
+-    });
++    await Promise.all([
++      this.scriptInjectorService.inject({
++        tabId,
++        injectDetails: { frame: "all_frames", ...this.sharedInjectionDetails },
++        mv2Details: { file: Fido2ContentScript.PageScriptDelayAppend },
++        mv3Details: {
++          file: Fido2ContentScript.PageScript,
++          world: chrome.scripting.ExecutionWorld.MAIN,
++        },
++      }),
++
++      this.scriptInjectorService.inject({
++        tabId,
++        injectDetails: {
++          file: Fido2ContentScript.ContentScript,
++          frame: "all_frames",
++          ...this.sharedInjectionDetails,
++        },
++      }),
++    ]);
+   }
+ 
+   /**
+@@ -619,12 +582,4 @@ export class Fido2Background implements Fido2BackgroundInterface {
+ 
+     this.fido2ContentScriptPortsSet.delete(port);
+   };
+-
+-  /**
+-   * Gets the file name of the page-script used within mv2. Will return the
+-   * delayed append script if the associated feature flag is enabled.
+-   */
+-  private async getFido2PageScriptAppendFileName() {
+-    return Fido2ContentScript.PageScriptDelayAppend;
+-  }
+ }
+diff --git a/apps/browser/src/autofill/fido2/services/browser-fido2-user-interface.service.ts b/apps/browser/src/autofill/fido2/services/browser-fido2-user-interface.service.ts
+index 18fc797bd4fe98414ca80a5da18fbe9aaa0ffafa..1aa75dd04814870541aa29e6253957bd3171b13c 100644
+--- a/apps/browser/src/autofill/fido2/services/browser-fido2-user-interface.service.ts
++++ b/apps/browser/src/autofill/fido2/services/browser-fido2-user-interface.service.ts
+@@ -1,17 +1,17 @@
+ import {
+   BehaviorSubject,
+   EmptyError,
++  defer,
+   filter,
+   firstValueFrom,
+   fromEvent,
++  ignoreElements,
+   map,
+   merge,
+   Observable,
+   Subject,
+-  switchMap,
+   take,
+   takeUntil,
+-  throwError,
+ } from "rxjs";
+ 
+ import { AuthService } from "@bitwarden/common/auth/abstractions/auth.service";
+@@ -157,12 +157,23 @@ export class BrowserFido2UserInterfaceSession implements Fido2UserInterfaceSessi
+     );
+   }
+ 
+-  static sendMessage(msg: BrowserFido2Message) {
+-    void BrowserApi.sendMessage(BrowserFido2MessageName, msg);
++  static async sendMessage(msg: BrowserFido2Message) {
++    return msg.type === BrowserFido2MessageTypes.NewSessionCreatedRequest ||
++      msg.type === BrowserFido2MessageTypes.AbortRequest
++      ? BrowserApi.notify(BrowserFido2MessageName, msg)
++      : BrowserApi.sendMessage(BrowserFido2MessageName, msg);
++  }
++
++  static async postMessage(msg: BrowserFido2Message) {
++    try {
++      await this.sendMessage(msg);
++    } catch (error) {
++      console.error("Unable to deliver passkey message", msg.type, error);
++    }
+   }
+ 
+   static abortPopout(sessionId: string, fallbackRequested = false) {
+-    this.sendMessage({
++    void this.postMessage({
+       sessionId: sessionId,
+       type: BrowserFido2MessageTypes.AbortResponse,
+       fallbackRequested: fallbackRequested,
+@@ -170,7 +181,7 @@ export class BrowserFido2UserInterfaceSession implements Fido2UserInterfaceSessi
+   }
+ 
+   static confirmNewCredentialResponse(sessionId: string, cipherId: string, userVerified: boolean) {
+-    this.sendMessage({
++    void this.postMessage({
+       sessionId: sessionId,
+       type: BrowserFido2MessageTypes.ConfirmNewCredentialResponse,
+       cipherId,
+@@ -208,7 +219,7 @@ export class BrowserFido2UserInterfaceSession implements Fido2UserInterfaceSessi
+       .pipe(takeUntil(this.destroy$))
+       .subscribe(() => {
+         void this.close();
+-        BrowserFido2UserInterfaceSession.sendMessage({
++        void BrowserFido2UserInterfaceSession.postMessage({
+           type: BrowserFido2MessageTypes.AbortRequest,
+           sessionId: this.sessionId,
+         });
+@@ -232,7 +243,7 @@ export class BrowserFido2UserInterfaceSession implements Fido2UserInterfaceSessi
+       map(([windowId]) => windowId),
+     );
+ 
+-    BrowserFido2UserInterfaceSession.sendMessage({
++    void BrowserFido2UserInterfaceSession.postMessage({
+       type: BrowserFido2MessageTypes.NewSessionCreatedRequest,
+       sessionId,
+     });
+@@ -260,8 +271,7 @@ export class BrowserFido2UserInterfaceSession implements Fido2UserInterfaceSessi
+       fallbackSupported: this.fallbackSupported,
+     };
+ 
+-    await this.send(data);
+-    const response = await this.receive(BrowserFido2MessageTypes.PickCredentialResponse);
++    const response = await this.request(data, BrowserFido2MessageTypes.PickCredentialResponse);
+ 
+     return { cipherId: response.cipherId, userVerified: response.userVerified };
+   }
+@@ -284,8 +294,10 @@ export class BrowserFido2UserInterfaceSession implements Fido2UserInterfaceSessi
+       rpId,
+     };
+ 
+-    await this.send(data);
+-    const response = await this.receive(BrowserFido2MessageTypes.ConfirmNewCredentialResponse);
++    const response = await this.request(
++      data,
++      BrowserFido2MessageTypes.ConfirmNewCredentialResponse,
++    );
+ 
+     return { cipherId: response.cipherId, userVerified: response.userVerified };
+   }
+@@ -298,8 +310,7 @@ export class BrowserFido2UserInterfaceSession implements Fido2UserInterfaceSessi
+       fallbackSupported: this.fallbackSupported,
+     };
+ 
+-    await this.send(data);
+-    await this.receive(BrowserFido2MessageTypes.AbortResponse);
++    await this.request(data, BrowserFido2MessageTypes.AbortResponse);
+   }
+ 
+   async ensureUnlockedVault(): Promise<void> {
+@@ -315,8 +326,7 @@ export class BrowserFido2UserInterfaceSession implements Fido2UserInterfaceSessi
+       fallbackSupported: this.fallbackSupported,
+     };
+ 
+-    await this.send(data);
+-    await this.receive(BrowserFido2MessageTypes.AbortResponse);
++    await this.request(data, BrowserFido2MessageTypes.AbortResponse);
+   }
+ 
+   async close() {
+@@ -330,24 +340,25 @@ export class BrowserFido2UserInterfaceSession implements Fido2UserInterfaceSessi
+     this.abortController.abort(fallback ? UserRequestedFallbackAbortReason : undefined);
+   }
+ 
+-  private async send(msg: BrowserFido2Message): Promise<void> {
++  private async request<T extends BrowserFido2Message["type"]>(
++    message: BrowserFido2Message,
++    type: T,
++  ): Promise<BrowserFido2Message & { type: T }> {
+     if (!this.connected$.value) {
+       await this.connect();
+     }
+-    BrowserFido2UserInterfaceSession.sendMessage(msg);
+-  }
+-
+-  private async receive<T extends BrowserFido2Message["type"]>(
+-    type: T,
+-  ): Promise<BrowserFido2Message & { type: T }> {
++    if (this.closed || this.abortController.signal.aborted) {
++      throw new SessionClosedError();
++    }
+     try {
+-      const response = await firstValueFrom(
+-        this.messages$.pipe(
+-          filter((msg) => msg.sessionId === this.sessionId && msg.type === type),
+-          takeUntil(this.destroy$),
+-        ),
++      return await firstValueFrom(
++        merge(
++          this.messages$.pipe(
++            filter((msg): msg is BrowserFido2Message & { type: T } => msg.type === type),
++          ),
++          defer(() => BrowserFido2UserInterfaceSession.sendMessage(message)).pipe(ignoreElements()),
++        ).pipe(takeUntil(this.destroy$)),
+       );
+-      return response as BrowserFido2Message & { type: T };
+     } catch (error) {
+       if (error instanceof EmptyError) {
+         throw new SessionClosedError();
+@@ -361,15 +372,6 @@ export class BrowserFido2UserInterfaceSession implements Fido2UserInterfaceSessi
+       throw new Error("Cannot re-open closed session");
+     }
+ 
+-    const connectPromise = firstValueFrom(
+-      merge(
+-        this.connected$.pipe(filter((connected) => connected === true)),
+-        fromEvent(this.abortController.signal, "abort").pipe(
+-          switchMap(() => throwError(() => new SessionClosedError())),
+-        ),
+-      ),
+-    );
+-
+     // Defensive measure in case an existing notification appeared before the passkey popout
+     await BrowserApi.tabSendMessageData(this.tab, "closeNotificationBar");
+ 
+@@ -379,6 +381,10 @@ export class BrowserFido2UserInterfaceSession implements Fido2UserInterfaceSessi
+       senderUrl: this.tab.requestFrameUrl,
+     });
+ 
++    if (this.closed || this.abortController.signal.aborted) {
++      await closeFido2Popout(this.sessionId);
++      throw new SessionClosedError();
++    }
+     this.windowClosed$
+       .pipe(
+         filter((windowId) => {
+@@ -391,6 +397,12 @@ export class BrowserFido2UserInterfaceSession implements Fido2UserInterfaceSessi
+         void this.abort(true);
+       });
+ 
+-    await connectPromise;
++    const connected = await firstValueFrom(
++      this.connected$.pipe(filter(Boolean), takeUntil(this.destroy$)),
++      { defaultValue: false },
++    );
++    if (!connected) {
++      throw new SessionClosedError();
++    }
+   }
+ }
+diff --git a/apps/browser/src/autofill/popup/fido2/fido2-cipher-row.component.html b/apps/browser/src/autofill/popup/fido2/fido2-cipher-row.component.html
+deleted file mode 100644
+index a9feb6b776227cb5e60df7d7e903fba2eac78cfe..0000000000000000000000000000000000000000
+--- a/apps/browser/src/autofill/popup/fido2/fido2-cipher-row.component.html
++++ /dev/null
+@@ -1,29 +0,0 @@
+-<bit-item>
+-  <button
+-    (click)="selectCipher(cipher)"
+-    appA11yTitle="{{ title }} - {{ cipher.name }}"
+-    bit-item-content
+-    tabindex="0"
+-    type="button"
+-  >
+-    <app-vault-icon slot="start" [cipher]="cipher"></app-vault-icon>
+-    <span data-testid="item-name">
+-      {{ cipher.name }}
+-      @if (cipher.organizationId) {
+-        <bit-icon
+-          [appA11yTitle]="'shared' | i18n"
+-          class="tw-text-muted"
+-          [name]="'bwi-collection-shared' | vfo1Icon"
+-        />
+-      }
+-    </span>
+-    <ng-container slot="secondary">
+-      @if (getSubName(cipher)) {
+-        <div>{{ getSubName(cipher) }}</div>
+-      }
+-      @if (cipher.subTitle) {
+-        <div>{{ cipher.subTitle }}</div>
+-      }
+-    </ng-container>
+-  </button>
+-</bit-item>
+diff --git a/apps/browser/src/autofill/popup/fido2/fido2-cipher-row.component.ts b/apps/browser/src/autofill/popup/fido2/fido2-cipher-row.component.ts
+deleted file mode 100644
+index f31103593be5f5e0e9180c57dfb3bc9fe36c7a56..0000000000000000000000000000000000000000
+--- a/apps/browser/src/autofill/popup/fido2/fido2-cipher-row.component.ts
++++ /dev/null
+@@ -1,64 +0,0 @@
+-import { CommonModule } from "@angular/common";
+-import { Component, EventEmitter, Input, Output, ChangeDetectionStrategy } from "@angular/core";
+-
+-import { JslibModule } from "@bitwarden/angular/jslib.module";
+-import { CipherView } from "@bitwarden/common/vault/models/view/cipher.view";
+-import {
+-  BadgeModule,
+-  ButtonModule,
+-  IconButtonModule,
+-  IconModule,
+-  ItemModule,
+-  TypographyModule,
+-} from "@bitwarden/components";
+-import { Vfo1IconPipe } from "@bitwarden/vault";
+-
+-@Component({
+-  selector: "app-fido2-cipher-row",
+-  templateUrl: "fido2-cipher-row.component.html",
+-  changeDetection: ChangeDetectionStrategy.OnPush,
+-  imports: [
+-    BadgeModule,
+-    ButtonModule,
+-    CommonModule,
+-    IconButtonModule,
+-    IconModule,
+-    ItemModule,
+-    JslibModule,
+-    TypographyModule,
+-    Vfo1IconPipe,
+-  ],
+-})
+-export class Fido2CipherRowComponent {
+-  // FIXME(https://bitwarden.atlassian.net/browse/CL-903): Migrate to Signals
+-  // eslint-disable-next-line @angular-eslint/prefer-output-emitter-ref
+-  @Output() onSelected = new EventEmitter<CipherView>();
+-  // FIXME(https://bitwarden.atlassian.net/browse/CL-903): Migrate to Signals
+-  // eslint-disable-next-line @angular-eslint/prefer-signals
+-  @Input({ required: true }) cipher!: CipherView;
+-  // FIXME(https://bitwarden.atlassian.net/browse/CL-903): Migrate to Signals
+-  // eslint-disable-next-line @angular-eslint/prefer-signals
+-  @Input({ required: true }) title!: string;
+-
+-  protected selectCipher(c: CipherView) {
+-    this.onSelected.emit(c);
+-  }
+-
+-  /**
+-   * Returns a subname for the cipher.
+-   * If this has a FIDO2 credential, and the cipher.name is different from the FIDO2 credential's rpId, return the rpId.
+-   * @param c Cipher
+-   * @returns
+-   */
+-  protected getSubName(c: CipherView): string | null {
+-    const fido2Credentials = c.login?.fido2Credentials;
+-
+-    if (!fido2Credentials || fido2Credentials.length === 0) {
+-      return null;
+-    }
+-
+-    const [fido2Credential] = fido2Credentials;
+-
+-    return c.name !== fido2Credential.rpId ? fido2Credential.rpId : null;
+-  }
+-}
+diff --git a/apps/browser/src/autofill/popup/fido2/fido2-use-browser-link.component.html b/apps/browser/src/autofill/popup/fido2/fido2-use-browser-link.component.html
+index 0d0d2bb017d424d7c0d792bc8e2277055256a164..e0c85b1b6511fe9bbf295b476c5d9cd1b7617991 100644
+--- a/apps/browser/src/autofill/popup/fido2/fido2-use-browser-link.component.html
++++ b/apps/browser/src/autofill/popup/fido2/fido2-use-browser-link.component.html
+@@ -1,7 +1,8 @@
+ @if ((fido2PopoutSessionData$ | async).fallbackSupported) {
+-  <div class="tw-flex tw-items-center tw-justify-center tw-p-2">
++  <div class="passkey-fallback">
+     <button type="button" [bitMenuTriggerFor]="deviceMenu">
+-      <span bitTypography="body2">
++      <i class="bwi bwi-key" aria-hidden="true"></i>
++      <span>
+         {{ "useDeviceOrHardwareKey" | i18n }}
+       </span>
+       <i class="bwi bwi-fw bwi-sm bwi-angle-down" aria-hidden="true"></i>
+diff --git a/apps/browser/src/autofill/popup/fido2/fido2.component.html b/apps/browser/src/autofill/popup/fido2/fido2.component.html
+index d1e5b4e3b846313057d22ca94e025f40f1b6230e..f69fdd895496b6f6932b4f521765de25eae1c86f 100644
+--- a/apps/browser/src/autofill/popup/fido2/fido2.component.html
++++ b/apps/browser/src/autofill/popup/fido2/fido2.component.html
+@@ -1,148 +1,125 @@
+-@if (data$ | async; as data) {
+-  <popup-page>
+-    <popup-header
+-      slot="header"
+-      pageTitle="{{
+-        (passkeyAction === PasskeyActions.Register ? 'savePasskey' : 'logInWithPasskeyQuestion')
+-          | i18n
+-      }}"
+-    >
+-      @if (showNewPasskeyButton) {
++@if (data$ | async; as message) {
++  @let registering = message.type === BrowserFido2MessageTypes.ConfirmNewCredentialRequest;
++  @let picking = message.type === BrowserFido2MessageTypes.PickCredentialRequest;
++  @let excluded = message.type === BrowserFido2MessageTypes.InformExcludedCredentialRequest;
++  @let canSave = registering && !!url;
++  @let hasRows = (canSave || picking || excluded) && displayedCiphers.length > 0;
++  <popup-page disablePadding>
++    <div class="passkey-sheet">
++      <header>
++        <img src="../images/icon48.png" width="28" height="28" alt="Warden" />
++        <div>
++          <h1>{{ (registering || excluded ? "savePasskey" : "logInWithPasskey") | i18n }}</h1>
++          <div class="passkey-site">
++            @if (message.type === BrowserFido2MessageTypes.ConfirmNewCredentialRequest) {
++              <bdi dir="ltr">{{ message.rpId }}</bdi>
++              @if (message.userName) {
++                <bdi>{{ message.userName }}</bdi>
++              }
++            } @else if (requestingHost) {
++              <bdi dir="ltr">{{ requestingHost }}</bdi>
++            }
++          </div>
++        </div>
++        @if (canSave) {
++          <button
++            bitButton
++            buttonType="primary"
++            type="button"
++            (click)="addCipher()"
++            startIcon="bwi-plus"
++          >
++            {{ "new" | i18n }}
++          </button>
++        }
++      </header>
++      @if (canSave) {
++        <bit-search
++          appAutofocus
++          autocomplete="off"
++          id="search"
++          [placeholder]="'searchVault' | i18n"
++          (ngModelChange)="search()"
++          [(ngModel)]="searchText"
++        ></bit-search>
++      }
++      @if (excluded) {
++        <p role="status">{{ "passkeyAlreadyExists" | i18n }}</p>
++      } @else if (hasRows && canSave) {
++        <h2>{{ "chooseCipherForPasskeySave" | i18n }}</h2>
++      }
++      @if (hasRows) {
++        <div class="passkey-list">
++          @for (cipher of displayedCiphers; track cipher.id) {
++            <ng-template #account>
++              <app-vault-icon [cipher]="cipher"></app-vault-icon>
++              @let credential = cipher.login?.fido2Credentials?.[0];
++              @let accountName =
++                (!registering && (credential?.userName || credential?.userDisplayName)) ||
++                cipher.subTitle ||
++                cipher.name;
++              @let rp = credential?.rpId;
++              <span>
++                <strong
++                  ><bdi>{{ accountName }}</bdi>
++                  @if (cipher.organizationId) {
++                    <bit-icon
++                      [appA11yTitle]="'shared' | i18n"
++                      [name]="'bwi-collection-shared' | vfo1Icon"
++                    />
++                  }
++                </strong>
++                <span class="passkey-detail">
++                  @if (cipher.name !== accountName) {
++                    <bdi>{{ cipher.name }}</bdi>
++                  }
++                  @if (rp && rp !== cipher.name && rp !== accountName && rp !== requestingHost) {
++                    <bdi dir="ltr">{{ rp }}</bdi>
++                  }
++                </span>
++              </span>
++            </ng-template>
++            @if (excluded) {
++              <div class="passkey-row">
++                <ng-container *ngTemplateOutlet="account"></ng-container>
++              </div>
++            } @else {
++              <button type="button" class="passkey-row" (click)="handleCipherItemSelect(cipher)">
++                <ng-container *ngTemplateOutlet="account"></ng-container>
++                <i class="bwi bwi-angle-right" aria-hidden="true"></i>
++              </button>
++            }
++          }
++        </div>
++      } @else if (canSave) {
++        @let searching = !!searchText?.trim();
++        <p role="status">
++          {{ (searching ? "noItemsMatchSearch" : "noMatchingLoginsForSite") | i18n }}
++        </p>
+         <button
+           bitButton
+           buttonType="primary"
+           type="button"
+-          (click)="addCipher()"
+-          slot="end"
+-          startIcon="bwi-plus"
++          (click)="searching ? clearSearch() : saveNewLogin()"
++          [loading]="loading"
+         >
+-          {{ "new" | i18n }}
++          {{ (searching ? "multiSelectClearAll" : "savePasskeyNewLogin") | i18n }}
+         </button>
++      } @else if (!excluded) {
++        <p role="status">{{ "noPasskeysFoundForThisApplication" | i18n }}</p>
+       }
+-    </popup-header>
+-
+-    <div class="tw-p-2">
+-      @if (passkeyAction === PasskeyActions.Register) {
+-        <bit-section>
+-          <bit-search
+-            appAutofocus
+-            autocomplete="off"
+-            id="search"
+-            placeholder="{{ 'searchVault' | i18n }}"
+-            (ngModelChange)="search()"
+-            [(ngModel)]="searchText"
+-          ></bit-search>
+-        </bit-section>
+-      }
+-
+-      @switch (data.message.type) {
+-        @case (BrowserFido2MessageTypes.ConfirmNewCredentialRequest) {
+-          <bit-section>
+-            @if (displayedCiphers.length > 0) {
+-              <bit-section-header>
+-                <h2 bitTypography="h6">{{ "chooseCipherForPasskeySave" | i18n }}</h2>
+-              </bit-section-header>
+-              @for (cipherItem of displayedCiphers; track cipherItem.id) {
+-                <app-fido2-cipher-row
+-                  [cipher]="cipherItem"
+-                  title="{{ 'passkeyItem' | i18n }}"
+-                  (onSelected)="handleCipherItemSelect($event)"
+-                ></app-fido2-cipher-row>
+-              }
+-            }
+-            @if (!displayedCiphers.length) {
+-              <bit-status-lockup>
+-                <bit-svg slot="graphic" [content]="noResultsIcon"></bit-svg>
+-                <ng-container slot="title">{{
+-                  (hasSearched ? "noItemsMatchSearch" : "noMatchingLoginsForSite") | i18n
+-                }}</ng-container>
+-                <ng-container slot="description">{{
+-                  (hasSearched ? "searchSavePasskeyNewLogin" : "clearFiltersOrTryAnother") | i18n
+-                }}</ng-container>
+-
+-                <button
+-                  bitButton
+-                  buttonType="primary"
+-                  slot="button"
+-                  type="button"
+-                  (click)="hasSearched ? clearSearch() : saveNewLogin()"
+-                  [loading]="loading"
+-                >
+-                  {{ (hasSearched ? "multiSelectClearAll" : "savePasskeyNewLogin") | i18n }}
+-                </button>
+-              </bit-status-lockup>
+-            }
+-          </bit-section>
+-        }
+-        @case (BrowserFido2MessageTypes.InformExcludedCredentialRequest) {
+-          <bit-section>
+-            <div class="tw-space-y-4">
+-              <p>{{ "passkeyAlreadyExists" | i18n }}</p>
+-              <div class="tw-divide-y tw-divide-secondary-300">
+-                @for (cipherItem of displayedCiphers; track cipherItem.id) {
+-                  <app-fido2-cipher-row
+-                    [cipher]="cipherItem"
+-                    title="{{ 'passkeyItem' | i18n }}"
+-                    (onSelected)="handleCipherItemSelect($event)"
+-                  ></app-fido2-cipher-row>
+-                }
+-              </div>
+-            </div>
+-          </bit-section>
+-        }
+-        @case (BrowserFido2MessageTypes.PickCredentialRequest) {
+-          <bit-section>
+-            @if (displayedCiphers.length > 0) {
+-              <ng-container slot="title">{{ "chooseCipherForPasskeyAuth" | i18n }}</ng-container>
+-              @for (cipherItem of displayedCiphers; track cipherItem.id) {
+-                <app-fido2-cipher-row
+-                  [cipher]="cipherItem"
+-                  title="{{ 'passkeyItem' | i18n }}"
+-                  (onSelected)="handleCipherItemSelect($event)"
+-                ></app-fido2-cipher-row>
+-              }
+-            } @else {
+-              <bit-status-lockup>
+-                <bit-svg slot="graphic" [content]="noResultsIcon"></bit-svg>
+-                <ng-container slot="title">{{
+-                  (hasSearched ? "noItemsMatchSearch" : "noMatchingLoginsForSite") | i18n
+-                }}</ng-container>
+-                <ng-container slot="description">{{
+-                  (hasSearched ? "searchSavePasskeyNewLogin" : "clearFiltersOrTryAnother") | i18n
+-                }}</ng-container>
+-                <button
+-                  bitButton
+-                  buttonType="primary"
+-                  slot="button"
+-                  type="button"
+-                  (click)="hasSearched ? clearSearch() : saveNewLogin()"
+-                  [loading]="loading"
+-                >
+-                  {{ (hasSearched ? "multiSelectClearAll" : "savePasskeyNewLogin") | i18n }}
+-                </button>
+-              </bit-status-lockup>
+-            }
+-          </bit-section>
+-        }
+-        @case (BrowserFido2MessageTypes.InformCredentialNotFoundRequest) {
+-          <bit-section>
+-            <div class="tw-space-y-4">
+-              <p>{{ "noPasskeysFoundForThisApplication" | i18n }}</p>
+-            </div>
+-            <button
+-              bitButton
+-              block
+-              buttonType="primary"
+-              type="button"
+-              (click)="abort(false)"
+-              [loading]="loading"
+-            >
+-              {{ "close" | i18n }}
+-            </button>
+-          </bit-section>
+-        }
++      @if (excluded || (!canSave && !hasRows)) {
++        <button
++          bitButton
++          buttonType="primary"
++          type="button"
++          (click)="abort(false)"
++          [loading]="loading"
++        >
++          {{ "close" | i18n }}
++        </button>
+       }
+-      <app-fido2-use-browser-link></app-fido2-use-browser-link>
+     </div>
++    <app-fido2-use-browser-link slot="footer"></app-fido2-use-browser-link>
+   </popup-page>
+ }
+diff --git a/apps/browser/src/autofill/popup/fido2/fido2.component.spec.ts b/apps/browser/src/autofill/popup/fido2/fido2.component.spec.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..df593939a03b02c8600befac7e9749561ce8e9d4
+--- /dev/null
++++ b/apps/browser/src/autofill/popup/fido2/fido2.component.spec.ts
+@@ -0,0 +1,196 @@
++import { CommonModule } from "@angular/common";
++import { NO_ERRORS_SCHEMA } from "@angular/core";
++import { TestBed } from "@angular/core/testing";
++import { ActivatedRoute, convertToParamMap, Router } from "@angular/router";
++import { of, Subject } from "rxjs";
++
++import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
++import { DomainSettingsService } from "@bitwarden/common/autofill/services/domain-settings.service";
++import { ConfigService } from "@bitwarden/common/platform/abstractions/config/config.service";
++import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
++import { LogService } from "@bitwarden/common/platform/abstractions/log.service";
++import { PlatformUtilsService } from "@bitwarden/common/platform/abstractions/platform-utils.service";
++import { CipherService } from "@bitwarden/common/vault/abstractions/cipher.service";
++import { SearchService } from "@bitwarden/common/vault/abstractions/search.service";
++import { CipherType } from "@bitwarden/common/vault/enums";
++import { DialogService } from "@bitwarden/components";
++import { I18nPipe } from "@bitwarden/ui-common";
++import { PasswordRepromptService, Vfo1IconPipe } from "@bitwarden/vault";
++
++import { ZonedMessageListenerService } from "../../../platform/browser/zoned-message-listener.service";
++import {
++  BrowserFido2Message,
++  BrowserFido2MessageTypes as request,
++  BrowserFido2UserInterfaceSession,
++} from "../../fido2/services/browser-fido2-user-interface.service";
++import { FillCipherPolicy } from "../../services/abstractions/fill-cipher-policy";
++
++import { Fido2UseBrowserLinkComponent } from "./fido2-use-browser-link.component";
++import { Fido2Component } from "./fido2.component";
++
++const sessionId = "sample";
++const pick = {
++  type: request.PickCredentialRequest,
++  sessionId,
++  cipherIds: ["one"],
++  userVerification: false,
++  fallbackSupported: true,
++} satisfies BrowserFido2Message;
++const register = {
++  type: request.ConfirmNewCredentialRequest,
++  sessionId,
++  credentialName: "Shop",
++  userName: "New account",
++  userHandle: "user",
++  userVerification: false,
++  fallbackSupported: true,
++  rpId: "example.com",
++} satisfies BrowserFido2Message;
++const missing = {
++  type: request.InformCredentialNotFoundRequest,
++  sessionId,
++  fallbackSupported: false,
++} satisfies BrowserFido2Message;
++
++afterEach(() => jest.restoreAllMocks());
++
++function setup(empty = false, fallback = true) {
++  const login = {
++    id: "one",
++    name: "Shop",
++    type: CipherType.Login,
++    subTitle: "test@example.com",
++    login: {
++      matchesUri: () => true,
++      fido2Credentials: [
++        { rpId: "example.com", userName: "passkey@example.com", userHandle: "user" },
++      ],
++    },
++  };
++  const entries = empty ? [] : [login];
++  const events = new Subject<BrowserFido2Message>();
++  const params = {
++    sessionId,
++    senderUrl: "https://shop.example/sign-in",
++    fallbackSupported: String(fallback),
++  };
++  jest.spyOn(BrowserFido2UserInterfaceSession, "sendMessage").mockImplementation(jest.fn());
++  TestBed.configureTestingModule({
++    imports: [Fido2Component],
++    providers: [
++      ...[
++        Router,
++        LogService,
++        SearchService,
++        DialogService,
++        PasswordRepromptService,
++        PlatformUtilsService,
++      ].map((provide) => ({ provide, useValue: {} })),
++      {
++        provide: ActivatedRoute,
++        useValue: { queryParams: of(params), queryParamMap: of(convertToParamMap(params)) },
++      },
++      { provide: AccountService, useValue: { activeAccount$: of({ id: "user" }) } },
++      {
++        provide: DomainSettingsService,
++        useValue: { getUrlEquivalentDomains: () => of(new Set()) },
++      },
++      {
++        provide: CipherService,
++        useValue: {
++          get: async () => login,
++          decrypt: async () => login,
++          getAllDecrypted: async () => entries,
++        },
++      },
++      {
++        provide: FillCipherPolicy,
++        useValue: { ciphersForIds: async () => entries, ciphers: async () => entries },
++      },
++      { provide: ZonedMessageListenerService, useValue: { messageListener$: () => events } },
++      { provide: ConfigService, useValue: { getFeatureFlag$: () => of(false) } },
++      { provide: I18nService, useValue: { t: (key: string) => key } },
++    ],
++  }).overrideComponent(Fido2Component, {
++    set: {
++      imports: [CommonModule, I18nPipe, Vfo1IconPipe, Fido2UseBrowserLinkComponent],
++      schemas: [NO_ERRORS_SCHEMA],
++    },
++  });
++  const fixture = TestBed.createComponent(Fido2Component);
++  const sheet = fixture.componentInstance;
++  sheet["abort"] = jest.fn();
++  sheet["handleCipherItemSelect"] = jest.fn();
++  sheet["saveNewLogin"] = jest.fn();
++  sheet["clearSearch"] = jest.fn();
++  fixture.detectChanges();
++  const root = fixture.nativeElement as HTMLElement;
++  async function receive(message: BrowserFido2Message) {
++    fixture.ngZone!.run(() => events.next(message));
++    await fixture.whenStable();
++    fixture.detectChanges();
++  }
++  return { fixture, sheet, root, receive, login };
++}
++
++it("only shows the active session and removes stale rows on a missing credential", async () => {
++  const { sheet, root, receive, login } = setup();
++  await receive({ ...pick, sessionId: "different" });
++  expect(root.querySelector(".passkey-sheet")).toBeNull();
++  await receive(pick);
++  const row = root.querySelector<HTMLButtonElement>("button.passkey-row")!;
++  expect(row.querySelector("strong")?.textContent?.trim()).toBe("passkey@example.com");
++  expect(row.textContent).toContain("Shop");
++  expect(root.querySelector("h1")?.textContent).toContain("logInWithPasskey");
++  expect(row.querySelector('bdi[dir="ltr"]')?.textContent).toBe("example.com");
++  expect(root.querySelector(".passkey-site")?.textContent).toContain("shop.example");
++  expect(root.querySelector(".passkey-fallback button")).toBeTruthy();
++  row.click();
++  expect(sheet["handleCipherItemSelect"]).toHaveBeenCalledWith(login);
++  await receive(missing);
++  expect(root.querySelector(".passkey-row")).toBeNull();
++});
++
++it.each([
++  {
++    type: request.InformExcludedCredentialRequest,
++    sessionId,
++    existingCipherIds: ["one"],
++    fallbackSupported: false,
++  },
++  missing,
++  { ...pick, cipherIds: [] },
++] satisfies BrowserFido2Message[])(
++  "closes $type without offering to create a login",
++  async (message) => {
++    const { sheet, root, receive } = setup(true, false);
++    await receive(message);
++    expect(root.querySelector("bit-search,button.passkey-row,.passkey-fallback")).toBeNull();
++    const close = root.querySelector("button")!;
++    expect(close.textContent).toContain("close");
++    close.click();
++    expect(sheet["abort"]).toHaveBeenCalledWith(false);
++    expect(sheet["saveNewLogin"]).not.toHaveBeenCalled();
++  },
++);
++
++it("offers clear only for an active registration query", async () => {
++  const { fixture, root, sheet, receive } = setup(true);
++  await receive(register);
++  expect(root.querySelector(".passkey-site")?.textContent).toContain("New account");
++  sheet["searchText"] = "missing";
++  fixture.detectChanges();
++  root.querySelector<HTMLButtonElement>(".passkey-sheet > button")!.click();
++  expect(sheet["clearSearch"]).toHaveBeenCalled();
++  sheet["searchText"] = "";
++  fixture.detectChanges();
++  root.querySelector<HTMLButtonElement>(".passkey-sheet > button")!.click();
++  expect(sheet["saveNewLogin"]).toHaveBeenCalled();
++});
++
++it("identifies the saved login when choosing a registration destination", async () => {
++  const { root, receive } = setup();
++  await receive(register);
++  expect(root.querySelector(".passkey-row strong")?.textContent?.trim()).toBe("test@example.com");
++  expect(root.querySelector("h2")?.textContent).toContain("chooseCipherForPasskeySave");
++});
+diff --git a/apps/browser/src/autofill/popup/fido2/fido2.component.ts b/apps/browser/src/autofill/popup/fido2/fido2.component.ts
+index 2a7439674fe8dc5e7a2be9a45ce6afc9f9612bbd..82d8a68b881aa0048c461ded0fc76de046040d3d 100644
+--- a/apps/browser/src/autofill/popup/fido2/fido2.component.ts
++++ b/apps/browser/src/autofill/popup/fido2/fido2.component.ts
+@@ -16,12 +16,11 @@ import {
+ } from "rxjs";
+ 
+ import { JslibModule } from "@bitwarden/angular/jslib.module";
+-import { NoResults } from "@bitwarden/assets/svg";
+ import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
+ import { getUserId } from "@bitwarden/common/auth/services/account.service";
+ import { DomainSettingsService } from "@bitwarden/common/autofill/services/domain-settings.service";
+ import { LogService } from "@bitwarden/common/platform/abstractions/log.service";
+-import { PlatformUtilsService } from "@bitwarden/common/platform/abstractions/platform-utils.service";
++import { Utils } from "@bitwarden/common/platform/misc/utils";
+ import { Fido2Utils } from "@bitwarden/common/platform/services/fido2/fido2-utils";
+ import { CipherService } from "@bitwarden/common/vault/abstractions/cipher.service";
+ import { SearchService } from "@bitwarden/common/vault/abstractions/search.service";
+@@ -33,20 +32,10 @@ import { IdentityView } from "@bitwarden/common/vault/models/view/identity.view"
+ import { LoginUriView } from "@bitwarden/common/vault/models/view/login-uri.view";
+ import { LoginView } from "@bitwarden/common/vault/models/view/login.view";
+ import { SecureNoteView } from "@bitwarden/common/vault/models/view/secure-note.view";
+-import {
+-  ButtonModule,
+-  DialogService,
+-  ItemModule,
+-  StatusLockupComponent,
+-  SearchModule,
+-  SectionComponent,
+-  SectionHeaderComponent,
+-  SvgComponent,
+-} from "@bitwarden/components";
+-import { PasswordRepromptService } from "@bitwarden/vault";
++import { ButtonModule, DialogService, IconModule, SearchModule } from "@bitwarden/components";
++import { PasswordRepromptService, Vfo1IconPipe } from "@bitwarden/vault";
+ 
+ import { ZonedMessageListenerService } from "../../../platform/browser/zoned-message-listener.service";
+-import { PopupHeaderComponent } from "../../../platform/popup/layout/popup-header.component";
+ import { PopupPageComponent } from "../../../platform/popup/layout/popup-page.component";
+ import { VaultPopoutType } from "../../../vault/popup/utils/vault-popout-window";
+ import {
+@@ -56,21 +45,8 @@ import {
+ } from "../../fido2/services/browser-fido2-user-interface.service";
+ import { CipherUse, FillCipherPolicy } from "../../services/abstractions/fill-cipher-policy";
+ 
+-import { Fido2CipherRowComponent } from "./fido2-cipher-row.component";
+ import { Fido2UseBrowserLinkComponent } from "./fido2-use-browser-link.component";
+ 
+-const PasskeyActions = {
+-  Register: "register",
+-  Authenticate: "authenticate",
+-} as const;
+-
+-type PasskeyActionValue = (typeof PasskeyActions)[keyof typeof PasskeyActions];
+-
+-interface ViewData {
+-  message: BrowserFido2Message;
+-  fallbackSupported: boolean;
+-}
+-
+ // FIXME(https://bitwarden.atlassian.net/browse/CL-764): Migrate to OnPush
+ // eslint-disable-next-line @angular-eslint/prefer-on-push-component-change-detection
+ @Component({
+@@ -78,19 +54,14 @@ interface ViewData {
+   templateUrl: "fido2.component.html",
+   imports: [
+     ButtonModule,
++    IconModule,
++    Vfo1IconPipe,
+     CommonModule,
+-    Fido2CipherRowComponent,
+     Fido2UseBrowserLinkComponent,
+     FormsModule,
+-    ItemModule,
+     JslibModule,
+-    StatusLockupComponent,
+-    PopupHeaderComponent,
+     PopupPageComponent,
+     SearchModule,
+-    SectionComponent,
+-    SectionHeaderComponent,
+-    SvgComponent,
+   ],
+ })
+ export class Fido2Component implements OnInit, OnDestroy {
+@@ -99,27 +70,21 @@ export class Fido2Component implements OnInit, OnDestroy {
+   protected BrowserFido2MessageTypes = BrowserFido2MessageTypes;
+   protected cipher: CipherView | null = null;
+   protected ciphers: CipherView[] = [];
+-  protected data$!: Observable<ViewData>;
++  protected data$!: Observable<BrowserFido2Message>;
++  protected requestingHost?: string;
+   protected displayedCiphers: CipherView[] = [];
+   protected equivalentDomains: Set<string> = new Set();
+   protected equivalentDomainsURL: string | undefined = undefined;
+   protected loading = false;
+-  protected noResultsIcon = NoResults;
+-  protected passkeyAction: PasskeyActionValue = PasskeyActions.Register;
+-  protected PasskeyActions = PasskeyActions;
+-  protected hasSearched = false;
+   protected searchText: string | null = null;
+-  protected searchTypeSearch = false;
+   protected senderTabId: string | undefined = undefined;
+   protected sessionId: string | undefined = undefined;
+-  protected showNewPasskeyButton: boolean = false;
+   protected url: string | undefined = undefined;
+ 
+   constructor(
+     private router: Router,
+     private activatedRoute: ActivatedRoute,
+     private cipherService: CipherService,
+-    private platformUtilsService: PlatformUtilsService,
+     private domainSettingsService: DomainSettingsService,
+     private searchService: SearchService,
+     private logService: LogService,
+@@ -131,8 +96,6 @@ export class Fido2Component implements OnInit, OnDestroy {
+   ) {}
+ 
+   ngOnInit() {
+-    this.searchTypeSearch = !this.platformUtilsService.isSafari();
+-
+     const queryParams$ = this.activatedRoute.queryParamMap.pipe(
+       take(1),
+       map((queryParamMap) => ({
+@@ -151,6 +114,7 @@ export class Fido2Component implements OnInit, OnDestroy {
+           this.sessionId = queryParams.sessionId;
+           this.senderTabId = queryParams.senderTabId;
+           this.url = queryParams.senderUrl;
++          this.requestingHost = this.url ? Utils.getHostname(this.url) : undefined;
+           // For a 'NewSessionCreatedRequest', abort if it doesn't belong to the current session.
+           if (
+             message.type === BrowserFido2MessageTypes.NewSessionCreatedRequest &&
+@@ -180,7 +144,13 @@ export class Fido2Component implements OnInit, OnDestroy {
+       });
+ 
+     this.data$ = this.message$.pipe(
+-      filter((message): message is BrowserFido2Message => message != null),
++      filter(
++        (message): message is BrowserFido2Message =>
++          message?.type === BrowserFido2MessageTypes.ConfirmNewCredentialRequest ||
++          message?.type === BrowserFido2MessageTypes.PickCredentialRequest ||
++          message?.type === BrowserFido2MessageTypes.InformExcludedCredentialRequest ||
++          message?.type === BrowserFido2MessageTypes.InformCredentialNotFoundRequest,
++      ),
+       concatMap(async (message) => {
+         switch (message.type) {
+           case BrowserFido2MessageTypes.ConfirmNewCredentialRequest: {
+@@ -205,12 +175,6 @@ export class Fido2Component implements OnInit, OnDestroy {
+                 cipher.login.matchesUri(url, equivalentDomains) &&
+                 Fido2Utils.cipherHasNoOtherPasskeys(cipher, message.userHandle),
+             );
+-
+-            this.passkeyAction = PasskeyActions.Register;
+-
+-            // @TODO fix new cipher creation for other fido2 registration message types and remove `showNewPasskeyButton` from the template
+-            this.showNewPasskeyButton = true;
+-
+             break;
+           }
+ 
+@@ -226,9 +190,6 @@ export class Fido2Component implements OnInit, OnDestroy {
+             );
+ 
+             this.displayedCiphers = [...this.ciphers];
+-
+-            this.passkeyAction = PasskeyActions.Authenticate;
+-
+             break;
+           }
+ 
+@@ -245,23 +206,11 @@ export class Fido2Component implements OnInit, OnDestroy {
+             );
+ 
+             this.displayedCiphers = [...this.ciphers];
+-
+-            this.passkeyAction = PasskeyActions.Register;
+-
+-            break;
+-          }
+-
+-          case BrowserFido2MessageTypes.InformCredentialNotFoundRequest: {
+-            this.passkeyAction = PasskeyActions.Authenticate;
+-
+             break;
+           }
+         }
+ 
+-        return {
+-          message,
+-          fallbackSupported: "fallbackSupported" in message && message.fallbackSupported,
+-        };
++        return message;
+       }),
+ 
+       takeUntil(this.destroy$),
+@@ -412,7 +361,6 @@ export class Fido2Component implements OnInit, OnDestroy {
+   protected async search() {
+     const userId = await firstValueFrom(getUserId(this.accountService.activeAccount$));
+ 
+-    this.hasSearched = true;
+     const isSearchable = await this.searchService.isSearchable(this.searchText);
+ 
+     if (isSearchable && this.searchText !== null) {
+@@ -498,6 +446,6 @@ export class Fido2Component implements OnInit, OnDestroy {
+   }
+ 
+   private send(msg: BrowserFido2Message) {
+-    BrowserFido2UserInterfaceSession.sendMessage(msg);
++    void BrowserFido2UserInterfaceSession.postMessage(msg);
+   }
+ }

@@ -1,0 +1,111 @@
+diff --git a/apps/browser/src/background/main.background.ts b/apps/browser/src/background/main.background.ts
+index 82ecf059e81a1b5d83ac4ccd9c82f4be739fd087..98f335009eb7a0c2fa31ce513b4814d6ec29f33e 100644
+--- a/apps/browser/src/background/main.background.ts
++++ b/apps/browser/src/background/main.background.ts
+@@ -6,6 +6,7 @@ import {
+   EMPTY,
+   NEVER,
+   Observable,
++  catchError,
+   concatMap,
+   concat,
+   filter,
+@@ -14,6 +15,7 @@ import {
+   map,
+   merge,
+   of,
++  startWith,
+   switchMap,
+   timeout,
+ } from "rxjs";
+@@ -1731,7 +1733,21 @@ export default class MainBackground {
+       this.accountService,
+     );
+ 
+-    this.inlineMenuFieldQualificationService = new InlineMenuFieldQualificationService();
++    this.inlineMenuFieldQualificationService = new InlineMenuFieldQualificationService(
++      this.accountService.activeAccount$.pipe(
++        switchMap((account) =>
++          account
++            ? this.billingAccountProfileStateService.hasPremiumFromAnySource$(account.id).pipe(
++                startWith(false),
++                catchError((error) => {
++                  this.logService.error(error);
++                  return of(false);
++                }),
++              )
++            : of(false),
++        ),
++      ),
++    );
+     this.autofillTriageService = new AutofillTriageService(
+       this.inlineMenuFieldQualificationService,
+     );
+@@ -2166,11 +2182,6 @@ export default class MainBackground {
+       await this.reseedStorage();
+     }
+ 
+-    if (BrowserApi.isManifestVersion(3)) {
+-      // FIXME: Verify that this floating promise is intentional. If it is, add an explanatory comment and ensure there is proper error handling.
+-      // eslint-disable-next-line @typescript-eslint/no-floating-promises
+-      BrowserApi.sendMessage("updateBadge");
+-    }
+     await this.mainContextMenuHandler?.noAccess();
+     await this.systemService.clearPendingClipboard();
+     await this.processReloadService.reloadProcess();
+diff --git a/apps/browser/src/background/runtime.background.ts b/apps/browser/src/background/runtime.background.ts
+index aa416e445bd7dd2c43bce0b43bd5b7347acb981c..99504936c8d91a6ff96b80975960964ff6ceb36a 100644
+--- a/apps/browser/src/background/runtime.background.ts
++++ b/apps/browser/src/background/runtime.background.ts
+@@ -637,8 +637,6 @@ export default class RuntimeBackground {
+           }
+ 
+           if (!(await firstValueFrom(this.browserInitialInstallService.extensionInstalled$))) {
+-            await this.browserInitialInstallService.displayWelcomePage();
+-
+             await this.autofillSettingsService.setInlineMenuVisibility(
+               AutofillOverlayVisibility.OnFieldFocus,
+             );
+diff --git a/apps/browser/src/platform/browser/browser-api.ts b/apps/browser/src/platform/browser/browser-api.ts
+index 7ee7adfb4e2f0a82db77e1beeec064320e49ebbf..503c114213c4baf7c3232d03d90c91928bf896fb 100644
+--- a/apps/browser/src/platform/browser/browser-api.ts
++++ b/apps/browser/src/platform/browser/browser-api.ts
+@@ -807,6 +807,16 @@ export class BrowserApi {
+     return chrome.runtime.sendMessage(message);
+   }
+ 
++  static async notify(subscriber: string, arg: object) {
++    try {
++      await BrowserApi.sendMessage(subscriber, arg);
++    } catch (error) {
++      if (error?.message !== "Could not establish connection. Receiving end does not exist.") {
++        throw error;
++      }
++    }
++  }
++
+   static sendMessageWithResponse<TResponse>(subscriber: string, arg: any = {}) {
+     const message = Object.assign({}, { command: subscriber }, arg);
+     return new Promise<TResponse>((resolve) => chrome.runtime.sendMessage(message, resolve));
+@@ -1104,6 +1114,21 @@ export class BrowserApi {
+     return await registerContentScriptsPolyfill(contentScriptOptions);
+   }
+ 
++  static isUnavailableFrame(error: unknown) {
++    return (
++      error instanceof Error &&
++      (/^No frame with id \d+ in tab (?:with id )?\d+\.?$/.test(error.message) ||
++        /^Frame with ID \d+ is showing error page\.?$/.test(error.message) ||
++        /^No tab with id: \d+\.?$/.test(error.message) ||
++        error.message === "The tab was closed." ||
++        error.message === "The frame was removed.")
++    );
++  }
++
++  static getRegisteredContentScriptsMv3(filter: chrome.scripting.ContentScriptFilter) {
++    return chrome.scripting.getRegisteredContentScripts(filter);
++  }
++
+   /**
+    * Handles registration of static content scripts within manifest v3.
+    *

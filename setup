@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+if [[ ${1:-} == --help ]]; then
+  echo "Use Node $(cat .node-version), npm 11 and Git."
+  echo "./setup prepares var/clients, tests the fork and builds dist/ for Chrome."
+  echo "Edit Warden assets in src/ and Angular code in var/clients."
+  echo "Use git add in var/clients for new source files, then npm run save here."
+  echo "Run npm run check before shipping. Run npm run upstream to check the next release."
+  exit 0
+fi
+version=$(cat .node-version)
+if [[ $(node -v 2>/dev/null || true) != v"$version" ]]; then
+  if command -v fnm >/dev/null; then
+    fnm install "$version"
+    exec fnm exec --using="$version" bash ./setup "$@"
+  fi
+  echo "Use Node $version and npm 11" >&2
+  exit 1
+fi
+[[ $(npm -v) == 11.* ]] || { echo "Use npm 11" >&2; exit 1; }
+npm ci --ignore-scripts --no-fund --no-audit
+node tools/source.js setup
+(cd var/clients && npm ci --ignore-scripts --no-fund --no-audit)
+npm run check

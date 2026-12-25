@@ -1,0 +1,13 @@
+Warden
+Independent modifications to Bitwarden® Password Manager for Chrome
+Modified 2026-12-24 from browser-v2026.11.2
+https://github.com/bitwarden/clients/tree/61d70e5541e3db02d7a426dceede0a4a4f25c8d0
+
+Copyright belongs to the original authors and contributors.
+The modifications to the browser interface, autofill behavior, background
+services, settings and tests are provided under the GNU General Public
+License version 3, without warranty. See LICENSE.
+
+Bitwarden is a registered trademark of Bitwarden Inc. This project is
+independent and is not endorsed or supported by Bitwarden Inc.
+No commercial modules or rights to upstream trademarks are included.
