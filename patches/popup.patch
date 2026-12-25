@@ -229,15 +229,24 @@ index 255081218985386d2d16e40f9b152d404124df11..e4c5e073d901b5fb6556af9ca6d364c4
    );
 diff --git a/apps/browser/src/platform/popup/layout/warden-menu.ts b/apps/browser/src/platform/popup/layout/warden-menu.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..a398e7e97295a688a25877ac5bd8c59b1de238e7
+index 0000000000000000000000000000000000000000..7b4ac718616212db41f3b9f257ba6b0c83aa384f
 --- /dev/null
 +++ b/apps/browser/src/platform/popup/layout/warden-menu.ts
-@@ -0,0 +1,5 @@
+@@ -0,0 +1,14 @@
 +import { InjectionToken, Signal, TemplateRef } from "@angular/core";
++
++import { svg } from "@bitwarden/assets/svg";
 +
 +export const WARDEN_MENU = new InjectionToken<{
 +  menu: Signal<TemplateRef<unknown> | undefined>;
 +}>("Warden menu");
++
++export const GeneratorIcon = svg`
++  <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round">
++    <rect x="4" y="4" width="16" height="16" rx="3.6" transform="rotate(-14 12 12)" stroke-width="1.9"/>
++    <path d="M8.4 10h.01M12 12h.01M15.6 14h.01" stroke-width="2.9"/>
++  </svg>
++`;
 diff --git a/apps/browser/src/popup/app-routing.animations.ts b/apps/browser/src/popup/app-routing.animations.ts
 index 6af47934ef9bb7b75c7223de989a3a8a3f623234..a756c65fdc9ee74e18edf78d543a21331f96d1b9 100644
 --- a/apps/browser/src/popup/app-routing.animations.ts
@@ -551,7 +560,7 @@ index 0000000000000000000000000000000000000000..a42b658618ca835f1eb3706eb01ddf68
 +  },
 +);
 diff --git a/apps/browser/src/popup/tabs-v2.component.ts b/apps/browser/src/popup/tabs-v2.component.ts
-index c204fa62d796f621981fcbe6784ac2c85f219fca..cac19f78072a68734dd3287ce2bb9578732c47a5 100644
+index c204fa62d796f621981fcbe6784ac2c85f219fca..df33a08c4202ad53d0db198ee74d058b2995535f 100644
 --- a/apps/browser/src/popup/tabs-v2.component.ts
 +++ b/apps/browser/src/popup/tabs-v2.component.ts
 @@ -1,4 +1,4 @@
@@ -560,15 +569,24 @@ index c204fa62d796f621981fcbe6784ac2c85f219fca..cac19f78072a68734dd3287ce2bb9578
  import { toObservable } from "@angular/core/rxjs-interop";
  import { combineLatest, map, Observable, startWith, switchMap } from "rxjs";
  
-@@ -26,6 +26,7 @@ import {
+@@ -6,8 +6,6 @@ import { NudgesService } from "@bitwarden/angular/vault";
+ import {
+   VaultInactive,
+   VaultActive,
+-  GeneratorInactive,
+-  GeneratorActive,
+   SendInactive,
+   SendActive,
+   SettingsInactive,
+@@ -26,6 +24,7 @@ import {
  } from "@bitwarden/vault";
  
  import { HealthAccessService } from "../dirt/health/popup/services/health-access.service";
-+import { WARDEN_MENU } from "../platform/popup/layout/warden-menu";
++import { GeneratorIcon, WARDEN_MENU } from "../platform/popup/layout/warden-menu";
  import { VaultPopupListTableFiltersService } from "../vault/popup/services/vault-popup-list-table-filters.service";
  
  // FIXME(https://bitwarden.atlassian.net/browse/CL-764): Migrate to OnPush
-@@ -34,8 +35,11 @@ import { VaultPopupListTableFiltersService } from "../vault/popup/services/vault
+@@ -34,8 +33,11 @@ import { VaultPopupListTableFiltersService } from "../vault/popup/services/vault
    selector: "app-tabs-v2",
    templateUrl: "./tabs-v2.component.html",
    standalone: false,
@@ -580,6 +598,17 @@ index c204fa62d796f621981fcbe6784ac2c85f219fca..cac19f78072a68734dd3287ce2bb9578
    constructor(
      private nudgesService: NudgesService,
      private accountService: AccountService,
+@@ -85,8 +87,8 @@ export class TabsV2Component {
+         {
+           label: "generator",
+           page: "/tabs/generator",
+-          icon: GeneratorInactive,
+-          iconActive: GeneratorActive,
++          icon: GeneratorIcon,
++          iconActive: GeneratorIcon,
+         },
+         ...(sendEnabled
+           ? [
 diff --git a/apps/browser/src/sidepanel-disabled.html b/apps/browser/src/sidepanel-disabled.html
 index 9be48e64875cd7ba9be5c4ac28fe9eef53cca625..0921d57c3dae9092a34678b1767d3ee0f57622f9 100644
 --- a/apps/browser/src/sidepanel-disabled.html

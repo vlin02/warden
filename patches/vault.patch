@@ -1347,10 +1347,10 @@ index 224eaccd93c42bb0036d88b377265ef6aa78557e..6f9cd07f7d024f77541c55adc2877b4c
    (ngModelChange)="onSearchTextChanged()"
    appAutofocus
 diff --git a/apps/browser/src/vault/popup/components/vault/vault.component.html b/apps/browser/src/vault/popup/components/vault/vault.component.html
-index f4a9b76d51529d0e89849ae5d22fbe74480446c5..ca3f831f93661febec13bb6c9d00c7dc92ac5317 100644
+index f4a9b76d51529d0e89849ae5d22fbe74480446c5..94f55e06940dcc2265b2f0f03b2bb5f34b6f7533 100644
 --- a/apps/browser/src/vault/popup/components/vault/vault.component.html
 +++ b/apps/browser/src/vault/popup/components/vault/vault.component.html
-@@ -2,16 +2,15 @@
+@@ -2,16 +2,20 @@
    [collapseAboveScrollArea]="vfo1Enabled()"
    [hideOverflow]="showSkeletonsLoaders$ | async"
  >
@@ -1365,14 +1365,19 @@ index f4a9b76d51529d0e89849ae5d22fbe74480446c5..ca3f831f93661febec13bb6c9d00c7dc
 -      </span>
 -    }
      <ng-container slot="end">
-+      <a routerLink="/tabs/generator" class="warden-generator" [title]="'generator' | i18n">
-+        <i class="bwi bwi-generate" aria-hidden="true"></i>
-+        <span>{{ "generator" | i18n }}</span>
++      <a
++        routerLink="/tabs/generator"
++        class="warden-generator"
++        [attr.aria-label]="'generator' | i18n"
++        [bitTooltip]="'generator' | i18n"
++        tooltipPosition="below-center"
++      >
++        <bit-svg [content]="generatorIcon" />
 +      </a>
        @if (!vfo1Enabled()) {
          <app-new-item-dropdown
            [initialValues]="newItemItemValues$ | async"
-@@ -19,18 +18,25 @@
+@@ -19,18 +23,25 @@
          ></app-new-item-dropdown>
        }
  
@@ -1407,7 +1412,7 @@ index f4a9b76d51529d0e89849ae5d22fbe74480446c5..ca3f831f93661febec13bb6c9d00c7dc
    <!-- When vfo1 is enabled, the table (mounted below regardless of vaultState) owns this case
         itself via EmptyVaultComponent — this hand-rolled block is legacy-path only. -->
 diff --git a/apps/browser/src/vault/popup/components/vault/vault.component.spec.ts b/apps/browser/src/vault/popup/components/vault/vault.component.spec.ts
-index 94806bcee3e70133bf0cafb163e8fb5c6523e981..6e9c0781bb04afbc3f99850f06988ece4cfe3bac 100644
+index 94806bcee3e70133bf0cafb163e8fb5c6523e981..a4ea642e80ddd085f8062671b74cf9bad8816402 100644
 --- a/apps/browser/src/vault/popup/components/vault/vault.component.spec.ts
 +++ b/apps/browser/src/vault/popup/components/vault/vault.component.spec.ts
 @@ -79,11 +79,12 @@ import { VaultComponent } from "./vault.component";
@@ -1434,9 +1439,9 @@ index 94806bcee3e70133bf0cafb163e8fb5c6523e981..6e9c0781bb04afbc3f99850f06988ece
 +        const fixture = createWithFlag(enabled);
 +        fixture.componentInstance["canCreateCipher$"] = of(false);
 +        fixture.detectChanges();
-+        expect(fixture.nativeElement.querySelector("popup-header a")?.getAttribute("href")).toBe(
-+          "/tabs/generator",
-+        );
++        const shortcut = fixture.nativeElement.querySelector('a[href="/tabs/generator"]');
++        expect(shortcut.getAttribute("aria-label").trim()).toBe("generator");
++        expect(shortcut.querySelector("svg")).toBeTruthy();
 +        flush();
 +        fixture.destroy();
 +      }),
@@ -1465,8 +1470,44 @@ index 94806bcee3e70133bf0cafb163e8fb5c6523e981..6e9c0781bb04afbc3f99850f06988ece
  
          flush();
          fixture.destroy();
+diff --git a/apps/browser/src/vault/popup/components/vault/vault.component.ts b/apps/browser/src/vault/popup/components/vault/vault.component.ts
+index edad0b46bc2a6efc733c4c4ad3308c2d0edd2b8d..695a692fc0b79b7f1f9aa606e29305b5b74df476 100644
+--- a/apps/browser/src/vault/popup/components/vault/vault.component.ts
++++ b/apps/browser/src/vault/popup/components/vault/vault.component.ts
+@@ -57,6 +57,7 @@ import { UnionOfValues } from "@bitwarden/common/vault/types/union-of-values";
+ import { skeletonLoadingDelay } from "@bitwarden/common/vault/utils/skeleton-loading.operator";
+ import {
+   ButtonModule,
++  TooltipDirective,
+   DialogService,
+   StatusLockupComponent,
+   ScrollLayoutService,
+@@ -86,6 +87,7 @@ import { CurrentAccountComponent } from "../../../../auth/popup/account-switchin
+ import { PopOutComponent } from "../../../../platform/popup/components/pop-out.component";
+ import { PopupHeaderComponent } from "../../../../platform/popup/layout/popup-header.component";
+ import { PopupPageComponent } from "../../../../platform/popup/layout/popup-page.component";
++import { GeneratorIcon } from "../../../../platform/popup/layout/warden-menu";
+ import { ImportConfirmationPopupService } from "../../../../tools/popup/settings/import/import-confirmation-popup.service";
+ import { ImportUpgradeNavigationService } from "../../../../tools/popup/settings/import/import-upgrade-navigation.service";
+ import { IntroCarouselService } from "../../services/intro-carousel.service";
+@@ -144,6 +146,7 @@ const NEW_EXPERIENCE_DARK_IMG = "../../../../images/new-experience/new-experienc
+     AutofillVaultListItemsComponent,
+     VaultListItemsContainerComponent,
+     ButtonModule,
++    TooltipDirective,
+     NewItemDropdownComponent,
+     AppVaultFabComponent,
+     ScrollingModule,
+@@ -163,6 +166,7 @@ const NEW_EXPERIENCE_DARK_IMG = "../../../../images/new-experience/new-experienc
+   providers: [{ provide: VaultItemsTransferService, useClass: DefaultVaultItemsTransferService }],
+ })
+ export class VaultComponent implements OnInit, OnDestroy {
++  protected readonly generatorIcon = GeneratorIcon;
+   NudgeType = NudgeType;
+   cipherType = CipherType;
+   private activeUserId$ = this.accountService.activeAccount$.pipe(getUserId);
 diff --git a/apps/browser/src/vault/popup/components/vault/view/view.component.html b/apps/browser/src/vault/popup/components/vault/view/view.component.html
-index 8e605c24e130ee132fdcc656801f468437a80ec0..c33b87104347e129a8f0a509f2c405a1bb313831 100644
+index 8e605c24e130ee132fdcc656801f468437a80ec0..cad2b6262501a849cf6d483146554031f7797651 100644
 --- a/apps/browser/src/vault/popup/components/vault/view/view.component.html
 +++ b/apps/browser/src/vault/popup/components/vault/view/view.component.html
 @@ -1,8 +1,14 @@
@@ -1487,7 +1528,7 @@ index 8e605c24e130ee132fdcc656801f468437a80ec0..c33b87104347e129a8f0a509f2c405a1
        }
        <app-pop-out />
      </ng-container>
-@@ -10,75 +16,69 @@
+@@ -10,75 +16,54 @@
  
    @if (cipher) {
      <app-cipher-view [cipher]="cipher">
@@ -1541,52 +1582,27 @@ index 8e605c24e130ee132fdcc656801f468437a80ec0..c33b87104347e129a8f0a509f2c405a1
 -            bitIconButton="bwi-unarchive"
 -            [label]="'unarchive' | i18n"
 -          ></button>
-+      <div slot="button" class="warden-item-actions">
-+        @if (cipher.isArchived) {
-+          <span class="warden-archived tw-text-sm tw-text-fg-body-subtle">{{
-+            "archived" | i18n
-+          }}</span>
-         }
--        @if ((userCanArchive$ | async) && cipher.canBeArchived) {
-+        @if (!cipher.isDeleted) {
-+          @if (showAutofillButton()) {
-+            <button
-+              type="button"
-+              bitButton
-+              size="small"
-+              buttonType="primary"
-+              (click)="doAutofill()"
-+            >
-+              {{ "fill" | i18n }}
-+            </button>
-+          }
-           <button
-             type="button"
--            [bitAction]="archive"
--            bitIconButton="bwi-archive"
--            [label]="'archiveVerb' | i18n"
-+            bitIconButton="bwi-pencil"
-+            size="small"
-+            [label]="'edit' | i18n"
-+            [disabled]="!canEdit()"
-+            (click)="editCipher()"
-           ></button>
++      <div slot="actions" class="warden-item-actions">
++        @if (showAutofillButton()) {
++          <button type="button" bitButton size="small" buttonType="primary" (click)="doAutofill()">
++            {{ "fill" | i18n }}
++          </button>
 +        } @else if (canRestore()) {
 +          <button buttonType="primary" size="small" type="button" bitButton [bitAction]="restore">
 +            {{ "restore" | i18n }}
 +          </button>
          }
--        @if (canDeleteCipher$ | async) {
+-        @if ((userCanArchive$ | async) && cipher.canBeArchived) {
++        @let editable = !cipher.isDeleted && canEdit();
 +        @let canArchive = cipher.canBeArchived && (userCanArchive$ | async);
 +        @let canUnarchive = cipher.isArchived && !cipher.isDeleted;
 +        @let canDelete = canDeleteCipher$ | async;
-+        @if (canArchive || canUnarchive || canDelete) {
++        @if (editable || canArchive || canUnarchive || canDelete) {
            <button
--            [bitAction]="delete"
              type="button"
--            buttonType="dangerGhost"
--            bitIconButton="bwi-trash"
--            [label]="(cipher.isDeleted ? 'deleteForever' : 'delete') | i18n"
+-            [bitAction]="archive"
+-            bitIconButton="bwi-archive"
+-            [label]="'archiveVerb' | i18n"
 +            bitIconButton="bwi-ellipsis-v"
 +            size="small"
 +            [label]="'moreOptionsLabel' | i18n: cipher.name"
@@ -1594,7 +1610,12 @@ index 8e605c24e130ee132fdcc656801f468437a80ec0..c33b87104347e129a8f0a509f2c405a1
 +            [bitMenuTriggerFor]="actions"
 +            menuPosition="below-end"
            ></button>
-+          <bit-menu #actions>
++          <bit-menu #actions class="tw-hidden">
++            @if (!cipher.isDeleted) {
++              <button type="button" bitMenuItem [disabled]="!editable" (click)="editCipher()">
++                {{ "edit" | i18n }}
++              </button>
++            }
 +            @if (canUnarchive) {
 +              <button type="button" bitMenuItem (click)="runAction(unarchive)">
 +                {{ "unarchive" | i18n }}
@@ -1612,6 +1633,15 @@ index 8e605c24e130ee132fdcc656801f468437a80ec0..c33b87104347e129a8f0a509f2c405a1
 +            }
 +          </bit-menu>
          }
+-        @if (canDeleteCipher$ | async) {
+-          <button
+-            [bitAction]="delete"
+-            type="button"
+-            buttonType="dangerGhost"
+-            bitIconButton="bwi-trash"
+-            [label]="(cipher.isDeleted ? 'deleteForever' : 'delete') | i18n"
+-          ></button>
+-        }
 -      </ng-container>
 -    </popup-footer>
 +      </div>
@@ -1619,7 +1649,7 @@ index 8e605c24e130ee132fdcc656801f468437a80ec0..c33b87104347e129a8f0a509f2c405a1
    }
  </popup-page>
 diff --git a/apps/browser/src/vault/popup/components/vault/view/view.component.spec.ts b/apps/browser/src/vault/popup/components/vault/view/view.component.spec.ts
-index 247ff0e1bfa3e3deec09a180bb955a22c126e400..9c4d38ac3e5277fba081d1f6e341e839cde81c65 100644
+index 247ff0e1bfa3e3deec09a180bb955a22c126e400..c147b1fce95a771ad7933e104357b71cb44cf9d4 100644
 --- a/apps/browser/src/vault/popup/components/vault/view/view.component.spec.ts
 +++ b/apps/browser/src/vault/popup/components/vault/view/view.component.spec.ts
 @@ -285,7 +285,6 @@ describe("ViewComponent", () => {
@@ -1630,18 +1660,22 @@ index 247ff0e1bfa3e3deec09a180bb955a22c126e400..9c4d38ac3e5277fba081d1f6e341e839
    });
  
    describe("queryParams", () => {
-@@ -534,9 +533,7 @@ describe("ViewComponent", () => {
+@@ -534,13 +533,7 @@ describe("ViewComponent", () => {
        flush();
        fixture.detectChanges();
  
 -      const edit = fixture.debugElement
 -        .queryAll(By.css("popup-footer button[bitbutton]"))
 -        .find((button) => button.nativeElement.textContent.trim() === "edit");
-+      const edit = fixture.debugElement.query(By.css("button[biticonbutton='bwi-pencil']"));
-       expect(edit).toBeTruthy();
-       expect(
-         edit!.nativeElement.disabled || edit!.nativeElement.getAttribute("aria-disabled"),
-@@ -557,6 +554,47 @@ describe("ViewComponent", () => {
+-      expect(edit).toBeTruthy();
+-      expect(
+-        edit!.nativeElement.disabled || edit!.nativeElement.getAttribute("aria-disabled"),
+-      ).toBeTruthy();
++      expect(itemAction("edit")?.hasAttribute("disabled")).toBe(true);
+     }));
+ 
+     it("falls back to the stored view in place when the reveal ends", fakeAsync(() => {
+@@ -557,6 +550,50 @@ describe("ViewComponent", () => {
      }));
    });
  
@@ -1654,13 +1688,14 @@ index 247ff0e1bfa3e3deec09a180bb955a22c126e400..9c4d38ac3e5277fba081d1f6e341e839
 +    );
 +  }
 +
-+  it("opens the editor next to the item without a footer", fakeAsync(() => {
++  it("opens the editor from the menu when editing is the only action", fakeAsync(() => {
 +    component.cipher = mockCipher;
 +    fixture.detectChanges();
 +    expect(fixture.nativeElement.querySelector("popup-footer")).toBeNull();
-+    fixture.nativeElement
-+      .querySelector(".warden-item-actions [biticonbutton='bwi-pencil']")
-+      .click();
++    const edit = itemAction("edit");
++    expect(document.querySelector('[role="menuitem"]')).toBe(edit);
++    edit!.click();
++    flush();
 +    expect(mockNavigate).toHaveBeenCalledWith(["/edit-cipher"], {
 +      queryParams: expect.objectContaining({ cipherId: mockCipher.id, isNew: false }),
 +    });
@@ -1678,7 +1713,9 @@ index 247ff0e1bfa3e3deec09a180bb955a22c126e400..9c4d38ac3e5277fba081d1f6e341e839
 +    component.canDeleteCipher$ = of(true);
 +    openSimpleDialog.mockResolvedValueOnce(false);
 +    fixture.detectChanges();
-+    itemAction("deleteForever")!.click();
++    const remove = itemAction("deleteForever");
++    expect(document.querySelector('[role="menuitem"]')).toBe(remove);
++    remove!.click();
 +    flush();
 +    expect(openSimpleDialog).toHaveBeenCalledWith(
 +      expect.objectContaining({ content: { key: "permanentlyDeleteItemConfirmation" } }),
@@ -1689,7 +1726,7 @@ index 247ff0e1bfa3e3deec09a180bb955a22c126e400..9c4d38ac3e5277fba081d1f6e341e839
    describe("archive button", () => {
      it("shows the archive button when the user can archive and the cipher can be archived", fakeAsync(() => {
        jest.spyOn(component["archiveService"], "userCanArchive$").mockReturnValueOnce(of(true));
-@@ -564,7 +602,7 @@ describe("ViewComponent", () => {
+@@ -564,7 +601,7 @@ describe("ViewComponent", () => {
        tick();
        fixture.detectChanges();
  
@@ -1698,7 +1735,7 @@ index 247ff0e1bfa3e3deec09a180bb955a22c126e400..9c4d38ac3e5277fba081d1f6e341e839
        expect(archiveBtn).toBeTruthy();
      }));
  
-@@ -575,7 +613,7 @@ describe("ViewComponent", () => {
+@@ -575,7 +612,7 @@ describe("ViewComponent", () => {
        tick();
        fixture.detectChanges();
  
@@ -1707,7 +1744,7 @@ index 247ff0e1bfa3e3deec09a180bb955a22c126e400..9c4d38ac3e5277fba081d1f6e341e839
        expect(archiveBtn).toBeFalsy();
      }));
  
-@@ -586,7 +624,7 @@ describe("ViewComponent", () => {
+@@ -586,7 +623,7 @@ describe("ViewComponent", () => {
        tick();
        fixture.detectChanges();
  
@@ -1716,7 +1753,7 @@ index 247ff0e1bfa3e3deec09a180bb955a22c126e400..9c4d38ac3e5277fba081d1f6e341e839
        expect(archiveBtn).toBeFalsy();
      }));
    });
-@@ -598,9 +636,7 @@ describe("ViewComponent", () => {
+@@ -598,9 +635,7 @@ describe("ViewComponent", () => {
        tick();
        fixture.detectChanges();
  
@@ -1727,7 +1764,7 @@ index 247ff0e1bfa3e3deec09a180bb955a22c126e400..9c4d38ac3e5277fba081d1f6e341e839
        expect(unarchiveBtn).toBeTruthy();
      }));
  
-@@ -610,9 +646,7 @@ describe("ViewComponent", () => {
+@@ -610,9 +645,7 @@ describe("ViewComponent", () => {
        tick();
        fixture.detectChanges();
  
@@ -1738,7 +1775,7 @@ index 247ff0e1bfa3e3deec09a180bb955a22c126e400..9c4d38ac3e5277fba081d1f6e341e839
        expect(unarchiveBtn).toBeFalsy();
      }));
  
-@@ -622,9 +656,7 @@ describe("ViewComponent", () => {
+@@ -622,9 +655,7 @@ describe("ViewComponent", () => {
        tick();
        fixture.detectChanges();
  
@@ -1749,7 +1786,7 @@ index 247ff0e1bfa3e3deec09a180bb955a22c126e400..9c4d38ac3e5277fba081d1f6e341e839
        expect(unarchiveBtn).toBeFalsy();
      }));
    });
-@@ -698,7 +730,7 @@ describe("ViewComponent", () => {
+@@ -698,7 +729,7 @@ describe("ViewComponent", () => {
  
        describe("soft delete", () => {
          beforeEach(() => {
@@ -1758,7 +1795,7 @@ index 247ff0e1bfa3e3deec09a180bb955a22c126e400..9c4d38ac3e5277fba081d1f6e341e839
          });
  
          it("opens confirmation dialog", async () => {
-@@ -736,7 +768,7 @@ describe("ViewComponent", () => {
+@@ -736,7 +767,7 @@ describe("ViewComponent", () => {
  
        describe("hard delete", () => {
          beforeEach(() => {
@@ -1767,7 +1804,7 @@ index 247ff0e1bfa3e3deec09a180bb955a22c126e400..9c4d38ac3e5277fba081d1f6e341e839
          });
  
          it("opens confirmation dialog", async () => {
-@@ -792,7 +824,7 @@ describe("ViewComponent", () => {
+@@ -792,7 +823,7 @@ describe("ViewComponent", () => {
  
        fixture.detectChanges();
  
@@ -1776,7 +1813,7 @@ index 247ff0e1bfa3e3deec09a180bb955a22c126e400..9c4d38ac3e5277fba081d1f6e341e839
        expect(badge).toBeTruthy();
      }));
  
-@@ -809,7 +841,7 @@ describe("ViewComponent", () => {
+@@ -809,7 +840,7 @@ describe("ViewComponent", () => {
  
        fixture.detectChanges();
  
@@ -2674,7 +2711,7 @@ index af7f4178ce52b669c6a3d94cc05f06ec186312f2..5c08da8683e2d0c577337cba4780ac90
    <read-only-cipher-card>
      @if (card.cardholderName) {
 diff --git a/libs/vault/src/cipher-view/cipher-view.component.html b/libs/vault/src/cipher-view/cipher-view.component.html
-index 1e4ddfb8f20d06ba53e29e712676b57221d738e2..3875015849166e0fbcf6e2f084c2b431516dc12e 100644
+index 1e4ddfb8f20d06ba53e29e712676b57221d738e2..0a29e161e4cd5e48ac3067e4a89585c5b1cc7cdc 100644
 --- a/libs/vault/src/cipher-view/cipher-view.component.html
 +++ b/libs/vault/src/cipher-view/cipher-view.component.html
 @@ -1,10 +1,4 @@
@@ -2688,15 +2725,18 @@ index 1e4ddfb8f20d06ba53e29e712676b57221d738e2..3875015849166e0fbcf6e2f084c2b431
    <!-- HELPER TEXT -->
    @if (cipher()?.isDeleted && !cipher()?.edit) {
      <p class="tw-text-muted" bitTypography="helper">
-@@ -19,6 +13,7 @@
+@@ -19,8 +13,10 @@
      [collections]="resolvedCollections()"
      [folder]="resolvedFolder()"
      [hideOwner]="isAdminConsole()"
 +    [showEmptyDetails]="false"
      [isAdminConsole]="isAdminConsole()"
    >
++    <ng-content select="[slot=actions]" ngProjectAs="[slot=actions]"></ng-content>
      <ng-content select="[slot=button]"></ng-content>
-@@ -57,7 +52,17 @@
+   </app-item-details-v2>
+ 
+@@ -57,7 +53,17 @@
  
    <!-- CARD DETAILS -->
    @if (hasCard()) {
@@ -2777,10 +2817,23 @@ index 71757407b305242fd14ad7aed3c4b61fede8d798..453b05c043833ca3b8b107ccdf49cab2
      SearchModule,
      JslibModule,
 diff --git a/libs/vault/src/cipher-view/item-details/item-details-v2.component.html b/libs/vault/src/cipher-view/item-details/item-details-v2.component.html
-index e8e14dc63944f01c428941e3d9a83a66896d9efd..ca036a91afd99d9c8544d475f07dcc34a9dbfe6f 100644
+index e8e14dc63944f01c428941e3d9a83a66896d9efd..16fca0a03399c4df70ec3d3dd6bfe6bc111ece5c 100644
 --- a/libs/vault/src/cipher-view/item-details/item-details-v2.component.html
 +++ b/libs/vault/src/cipher-view/item-details/item-details-v2.component.html
-@@ -13,6 +13,7 @@
+@@ -1,11 +1,6 @@
+ <section class="tw-mb-5 bit-compact:tw-mb-4">
+   <bit-card>
+-    <div
+-      class="tw-flex tw-place-items-center tw-w-full"
+-      [ngClass]="{
+-        'tw-mb-2': allItems.length > 0,
+-      }"
+-    >
++    <div class="warden-item-title tw-flex tw-place-items-center tw-w-full">
+       <!-- Applying width and height styles directly to synchronize icon sizing between web/browser/desktop -->
+       <div class="tw-flex tw-items-center tw-justify-center" style="width: 40px; height: 40px">
+         <app-vault-icon [cipher]="cipher()" [coloredIcon]="true"></app-vault-icon>
+@@ -13,6 +8,7 @@
        <h2
          bitTypography="h4"
          class="tw-ml-2 tw-mt-2 tw-select-auto tw-flex-1 tw-min-w-0 tw-break-all tw-line-clamp-2"
@@ -2788,15 +2841,22 @@ index e8e14dc63944f01c428941e3d9a83a66896d9efd..ca036a91afd99d9c8544d475f07dcc34
          data-testid="item-name"
        >
          {{ cipher().name }}
-@@ -30,7 +31,7 @@
+@@ -29,9 +25,13 @@
+         />
        }
      </div>
++    <ng-content select="[slot=actions]"></ng-content>
      <ng-container>
 -      <div class="tw-flex tw-flex-col tw-mt-2 md:tw-flex-row md:tw-flex-wrap">
+-        @if (!cipher().organizationId && !hideOwner() && vfo1Enabled()) {
 +      <div class="warden-location tw-flex tw-flex-wrap">
-         @if (!cipher().organizationId && !hideOwner() && vfo1Enabled()) {
++        @if (cipher().isArchived) {
++          <span class="warden-archived">{{ "archived" | i18n }}</span>
++        }
++        @if (!cipher().organizationId && !hideOwner() && vfo1Enabled() && allItems().length > 0) {
            <span
              class="tw-flex tw-items-center tw-mt-2 tw-mr-4"
+             bitTypography="body2"
 diff --git a/libs/vault/src/cipher-view/item-history/item-history-v2.component.html b/libs/vault/src/cipher-view/item-history/item-history-v2.component.html
 index 8d29fc73d64f5f05f38964b798c9e689a281fa6d..11c9dcc929a273e29a72d74bf3407b63fb7ca403 100644
 --- a/libs/vault/src/cipher-view/item-history/item-history-v2.component.html
