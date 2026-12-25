@@ -72,7 +72,7 @@ index c4109b5fd9e298891186a8664b2de7c9ac79f18a..f11def6f1497ff31239ba1212c2ba4a6
      });
  
 diff --git a/apps/browser/src/autofill/background/overlay.background.spec.ts b/apps/browser/src/autofill/background/overlay.background.spec.ts
-index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..41d66bd3cfade0341340531d689b05368809e445 100644
+index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..c21c0e6aa2f0339e8476de330ceeeaa949b88a5a 100644
 --- a/apps/browser/src/autofill/background/overlay.background.spec.ts
 +++ b/apps/browser/src/autofill/background/overlay.background.spec.ts
 @@ -676,6 +676,42 @@ describe("OverlayBackground", () => {
@@ -126,7 +126,40 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..41d66bd3cfade0341340531d689b0536
                totpField: false,
              },
              name: "name-1",
-@@ -1428,6 +1465,7 @@ describe("OverlayBackground", () => {
+@@ -1378,6 +1415,32 @@ describe("OverlayBackground", () => {
+         });
+       });
+ 
++      it("omits login icon requests when website icons are disabled", async () => {
++        showFaviconsMock$.next(false);
++        overlayBackground["focusedFieldData"] = createFocusedFieldDataMock({
++          tabId: tab.id,
++          accountCreationFieldType: "text",
++          inlineMenuFillType: InlineMenuFillTypes.AccountCreationUsername,
++        });
++        cipherService.getAllDecryptedForUrl.mockResolvedValue([loginCipher1, identityCipher]);
++        getTabFromCurrentWindowIdSpy.mockResolvedValueOnce(tab);
++
++        await overlayBackground.updateOverlayCiphers();
++        await flushPromises();
++
++        expect(listPortSpy.postMessage).toHaveBeenLastCalledWith(
++          expect.objectContaining({
++            showInlineMenuAccountCreation: true,
++            ciphers: expect.arrayContaining([
++              expect.objectContaining({
++                type: CipherType.Login,
++                icon: expect.objectContaining({ image: null, imageEnabled: false }),
++              }),
++            ]),
++          }),
++        );
++      });
++
+       it("appends any found login ciphers to the list of identity ciphers", async () => {
+         overlayBackground["focusedFieldData"] = createFocusedFieldDataMock({
+           tabId: tab.id,
+@@ -1428,6 +1491,7 @@ describe("OverlayBackground", () => {
                login: {
                  username: loginCipher1.login.username,
                  passkey: null,
@@ -134,7 +167,7 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..41d66bd3cfade0341340531d689b0536
                  totpField: false,
                },
                name: loginCipher1.name,
-@@ -1553,6 +1591,7 @@ describe("OverlayBackground", () => {
+@@ -1553,6 +1617,7 @@ describe("OverlayBackground", () => {
                  rpName: passkeyCipher.login.fido2Credentials[0].rpName,
                  userName: passkeyCipher.login.fido2Credentials[0].userName,
                },
@@ -142,7 +175,7 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..41d66bd3cfade0341340531d689b0536
                totpField: false,
              },
            },
-@@ -1572,6 +1611,7 @@ describe("OverlayBackground", () => {
+@@ -1572,6 +1637,7 @@ describe("OverlayBackground", () => {
              login: {
                username: passkeyCipher.login.username,
                passkey: null,
@@ -150,7 +183,7 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..41d66bd3cfade0341340531d689b0536
                totpField: false,
              },
            },
-@@ -1591,6 +1631,7 @@ describe("OverlayBackground", () => {
+@@ -1591,6 +1657,7 @@ describe("OverlayBackground", () => {
              login: {
                username: loginCipher1.login.username,
                passkey: null,
@@ -158,7 +191,7 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..41d66bd3cfade0341340531d689b0536
                totpField: false,
              },
            },
-@@ -1639,6 +1680,7 @@ describe("OverlayBackground", () => {
+@@ -1639,6 +1706,7 @@ describe("OverlayBackground", () => {
              login: {
                username: passkeyCipher.login.username,
                passkey: null,
@@ -166,7 +199,7 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..41d66bd3cfade0341340531d689b0536
                totpField: false,
              },
            },
-@@ -1658,6 +1700,7 @@ describe("OverlayBackground", () => {
+@@ -1658,6 +1726,7 @@ describe("OverlayBackground", () => {
              login: {
                username: loginCipher1.login.username,
                passkey: null,
@@ -174,7 +207,7 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..41d66bd3cfade0341340531d689b0536
                totpField: false,
              },
            },
-@@ -1706,6 +1749,7 @@ describe("OverlayBackground", () => {
+@@ -1706,6 +1775,7 @@ describe("OverlayBackground", () => {
              login: {
                username: passkeyCipher.login.username,
                passkey: null,
@@ -182,7 +215,7 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..41d66bd3cfade0341340531d689b0536
                totpField: false,
              },
            },
-@@ -1725,6 +1769,7 @@ describe("OverlayBackground", () => {
+@@ -1725,6 +1795,7 @@ describe("OverlayBackground", () => {
              login: {
                username: loginCipher1.login.username,
                passkey: null,
@@ -190,7 +223,7 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..41d66bd3cfade0341340531d689b0536
                totpField: false,
              },
            },
-@@ -1771,6 +1816,7 @@ describe("OverlayBackground", () => {
+@@ -1771,6 +1842,7 @@ describe("OverlayBackground", () => {
                login: {
                  username: loginCipher1.login.username,
                  passkey: null,
@@ -198,7 +231,7 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..41d66bd3cfade0341340531d689b0536
                  totpField: false,
                },
              },
-@@ -1790,6 +1836,7 @@ describe("OverlayBackground", () => {
+@@ -1790,6 +1862,7 @@ describe("OverlayBackground", () => {
                login: {
                  username: loginCipher2.login.username,
                  passkey: null,
@@ -206,7 +239,7 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..41d66bd3cfade0341340531d689b0536
                  totpField: false,
                },
              },
-@@ -3123,6 +3170,22 @@ describe("OverlayBackground", () => {
+@@ -3123,6 +3196,22 @@ describe("OverlayBackground", () => {
          expect(overlayBackground["isInlineMenuListVisible"]).toBe(false);
        });
  
@@ -229,7 +262,7 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..41d66bd3cfade0341340531d689b0536
        it("updates the visibility status of the inline menu button", async () => {
          sendMockExtensionMessage({ command: "updateFocusedFieldData", focusedFieldData }, sender);
  
-@@ -3601,6 +3664,23 @@ describe("OverlayBackground", () => {
+@@ -3601,6 +3690,23 @@ describe("OverlayBackground", () => {
        });
      });
      describe("handles menu position when input is focused", () => {
@@ -253,7 +286,7 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..41d66bd3cfade0341340531d689b0536
        it("sets button and menu width and position when non-multi-input totp field is focused", async () => {
          const subframe = {
            top: 0,
-@@ -4346,6 +4426,28 @@ describe("OverlayBackground", () => {
+@@ -4346,6 +4452,28 @@ describe("OverlayBackground", () => {
        });
      });
  
@@ -282,7 +315,7 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..41d66bd3cfade0341340531d689b0536
      describe("viewSelectedCipher message handler", () => {
        let openViewVaultItemPopoutSpy: jest.SpyInstance;
  
-@@ -4409,6 +4511,46 @@ describe("OverlayBackground", () => {
+@@ -4409,6 +4537,46 @@ describe("OverlayBackground", () => {
      });
  
      describe("updateAutofillInlineMenuListHeight message handler", () => {
@@ -329,7 +362,7 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..41d66bd3cfade0341340531d689b0536
        it("sends a message to the list port to update the menu iframe position", () => {
          sendPortMessage(listMessageConnectorSpy, {
            command: "updateAutofillInlineMenuListHeight",
-@@ -4418,7 +4560,7 @@ describe("OverlayBackground", () => {
+@@ -4418,7 +4586,7 @@ describe("OverlayBackground", () => {
  
          expect(listPortSpy.postMessage).toHaveBeenCalledWith({
            command: "updateAutofillInlineMenuPosition",
@@ -339,7 +372,7 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..41d66bd3cfade0341340531d689b0536
        });
  
 diff --git a/apps/browser/src/autofill/background/overlay.background.ts b/apps/browser/src/autofill/background/overlay.background.ts
-index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..d98211df8aa74b00c3e8494a01725cdc484fe0a4 100644
+index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..dba0b9e8398cad2d62f0251b518ba5ca43552416 100644
 --- a/apps/browser/src/autofill/background/overlay.background.ts
 +++ b/apps/browser/src/autofill/background/overlay.background.ts
 @@ -179,9 +179,14 @@ export class OverlayBackground implements OverlayBackgroundInterface {
@@ -397,6 +430,15 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..d98211df8aa74b00c3e8494a01725cdc
        .subscribe();
  
      // Dump targeting rules' cached page details when fill assist becomes
+@@ -649,7 +665,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+     if (this.shouldShowInlineMenuAccountCreation()) {
+       inlineMenuCipherData = await this.buildInlineMenuAccountCreationCiphers(
+         inlineMenuCiphersArray,
+-        true,
++        showFavicons,
+         iconsServerUrl,
+       );
+     } else {
 @@ -906,6 +922,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
        const userName = typeof fido2Cred?.userName === "string" ? fido2Cred.userName : undefined;
        inlineMenuData.login = {
@@ -1271,6 +1313,96 @@ index a23faa37473c5a84360f7cefc23cfc4efcd467fa..0e94778737e401becd287c1fc2527b83
        },
        chrome.i18n.getMessage("bitwardenVault"),
      );
+diff --git a/apps/browser/src/autofill/overlay/inline-menu/pages/button/__snapshots__/autofill-inline-menu-button.spec.ts.snap b/apps/browser/src/autofill/overlay/inline-menu/pages/button/__snapshots__/autofill-inline-menu-button.spec.ts.snap
+index 936fd8b7a2db700aae600dc2526c54ab67e20bbe..47fcd2f2ab4e333720e6d7997dbdf597cfea7397 100644
+--- a/apps/browser/src/autofill/overlay/inline-menu/pages/button/__snapshots__/autofill-inline-menu-button.spec.ts.snap
++++ b/apps/browser/src/autofill/overlay/inline-menu/pages/button/__snapshots__/autofill-inline-menu-button.spec.ts.snap
+@@ -10,46 +10,20 @@ exports[`AutofillInlineMenuButton initAutofillInlineMenuButton creates the butto
+   <svg
+     aria-hidden="true"
+     class="inline-menu-button-svg-icon logo-locked-icon"
+-    fill="none"
+-    height="16"
+-    viewBox="0 0 16 16"
+-    width="16"
++    height="64"
++    viewBox="0 0 64 64"
++    width="64"
+     xmlns="http://www.w3.org/2000/svg"
+   >
+-    <g
+-      clip-path="url(#a)"
+-    >
+-      <path
+-        d="M12.66.175A.566.566 0 0 0 12.25 0H1.75a.559.559 0 0 0-.409.175.561.561 0 0 0-.175.41v7c.002.532.105 1.06.305 1.554.189.488.444.948.756 1.368.322.42.682.81 1.076 1.163.365.335.75.649 1.152.939.35.248.718.483 1.103.706.385.222.656.372.815.45.16.08.29.141.386.182A.53.53 0 0 0 7 14a.509.509 0 0 0 .238-.055c.098-.043.225-.104.387-.182.162-.079.438-.23.816-.45.378-.222.75-.459 1.102-.707.403-.29.788-.604 1.154-.939a8.435 8.435 0 0 0 1.076-1.163c.312-.42.567-.88.757-1.367a4.19 4.19 0 0 0 .304-1.555v-7a.55.55 0 0 0-.174-.407Z"
+-        fill="#175DDC"
+-      />
+-      <path
+-        d="M7 12.365s4.306-2.18 4.306-4.717V1.5H7v10.865Z"
+-        fill="#fff"
+-      />
+-      <circle
+-        cx="12.889"
+-        cy="12.889"
+-        fill="#F8F9FA"
+-        r="4.889"
+-      />
+-      <path
+-        d="M11.26 11.717h2.37v-.848c0-.313-.116-.58-.348-.8a1.17 1.17 0 0 0-.838-.332c-.327 0-.606.11-.838.332a1.066 1.066 0 0 0-.347.8v.848Zm3.851.424v2.546a.4.4 0 0 1-.13.3.44.44 0 0 1-.314.124h-4.445a.44.44 0 0 1-.315-.124.4.4 0 0 1-.13-.3V12.14a.4.4 0 0 1 .13-.3.44.44 0 0 1 .315-.124h.148v-.848c0-.542.204-1.008.612-1.397a2.044 2.044 0 0 1 1.462-.583c.568 0 1.056.194 1.463.583.408.39.611.855.611 1.397v.848h.149a.44.44 0 0 1 .315.124.4.4 0 0 1 .13.3Z"
+-        fill="#555"
+-      />
+-    </g>
+-    <defs>
+-      <clippath
+-        id="a"
+-      >
+-        <rect
+-          fill="#fff"
+-          height="16"
+-          rx="2"
+-          width="16"
+-        />
+-      </clippath>
+-    </defs>
++    <path
++      d="M11 3h42a3 3 0 0 1 3 3v28c0 11.9-13.4 22-22.8 26.6a2.8 2.8 0 0 1-2.4 0C21.4 56 8 45.9 8 34V6a3 3 0 0 1 3-3Z"
++      fill="#6637df"
++    />
++    <path
++      d="M21 25v-4a11 11 0 0 1 22 0v4q3 0 3 3v14q0 3-3 3H21q-3 0-3-3V28q0-3 3-3Zm6 0h10v-4a5 5 0 0 0-10 0Zm3 11v4h4v-4a4 4 0 1 0-4 0Z"
++      fill="#fff"
++      fill-rule="evenodd"
++    />
+   </svg>
+ </button>
+ `;
+@@ -64,19 +38,19 @@ exports[`AutofillInlineMenuButton initAutofillInlineMenuButton creates the butto
+   <svg
+     aria-hidden="true"
+     class="inline-menu-button-svg-icon logo-icon"
+-    fill="none"
+-    height="14"
+-    viewBox="0 0 14 14"
+-    width="14"
++    height="64"
++    viewBox="0 0 64 64"
++    width="64"
+     xmlns="http://www.w3.org/2000/svg"
+   >
+     <path
+-      d="M12.66.175A.566.566 0 0 0 12.25 0H1.75a.559.559 0 0 0-.409.175.561.561 0 0 0-.175.41v7c.002.532.105 1.06.305 1.554.189.488.444.948.756 1.368.322.42.682.81 1.076 1.163.365.335.75.649 1.152.939.35.248.718.483 1.103.706.385.222.656.372.815.45.16.08.29.141.386.182A.53.53 0 0 0 7 14a.509.509 0 0 0 .238-.055c.098-.043.225-.104.387-.182.162-.079.438-.23.816-.45.378-.222.75-.459 1.102-.707.403-.29.788-.604 1.154-.939a8.435 8.435 0 0 0 1.076-1.163c.312-.42.567-.88.757-1.367a4.19 4.19 0 0 0 .304-1.555v-7a.55.55 0 0 0-.174-.407Z"
+-      fill="#175DDC"
++      d="M11 3h42a3 3 0 0 1 3 3v28c0 11.9-13.4 22-22.8 26.6a2.8 2.8 0 0 1-2.4 0C21.4 56 8 45.9 8 34V6a3 3 0 0 1 3-3Z"
++      fill="#6637df"
+     />
+     <path
+-      d="M7 12.365s4.306-2.18 4.306-4.717V1.5H7v10.865Z"
++      d="M8 6l41.75 42.29C45.03 53.69 38.48 58.02 33.2 60.6a2.8 2.8 0 0 1-2.4 0C21.4 56 8 45.9 8 34Z"
+       fill="#fff"
++      fill-opacity=".64"
+     />
+   </svg>
+ </button>
 diff --git a/apps/browser/src/autofill/overlay/inline-menu/pages/button/autofill-inline-menu-button.ts b/apps/browser/src/autofill/overlay/inline-menu/pages/button/autofill-inline-menu-button.ts
 index 4795f9810ebcbdf212c5c0357aa6e94780af14de..68ddb599fe8b534c9e7b584b15855b6f15c8b751 100644
 --- a/apps/browser/src/autofill/overlay/inline-menu/pages/button/autofill-inline-menu-button.ts
@@ -1843,7 +1975,7 @@ index 3edd26f7a50cfa8b0ac3183bae5ff7035d0a4635..42d08af65747f1fb83a1b9d7c12fa25f
      <meta name="viewport" content="width=device-width,initial-scale=1" />
      <meta name="color-scheme" content="normal" />
 diff --git a/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/autofill-inline-menu-container.spec.ts b/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/autofill-inline-menu-container.spec.ts
-index e0a6e626b3c10a162258ae9b49fdbc21efed374d..5a65e6ef45d9f7bf17aaf3c49e54afd324d59fb5 100644
+index e0a6e626b3c10a162258ae9b49fdbc21efed374d..9a453b72ccc8dc8753d4348aaa5337f6db71bbe3 100644
 --- a/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/autofill-inline-menu-container.spec.ts
 +++ b/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/autofill-inline-menu-container.spec.ts
 @@ -21,6 +21,46 @@ describe("AutofillInlineMenuContainer", () => {
@@ -1893,6 +2025,30 @@ index e0a6e626b3c10a162258ae9b49fdbc21efed374d..5a65e6ef45d9f7bf17aaf3c49e54afd3
      it("sets the default iframe attributes to the message values", () => {
        const message = {
          command: "initAutofillInlineMenuList",
+@@ -146,14 +186,17 @@ describe("AutofillInlineMenuContainer", () => {
+       expect(port.postMessage).not.toHaveBeenCalled();
+     });
+ 
+-    it("posts a message to the background from the inline menu iframe", () => {
+-      const token = autofillInlineMenuContainer["token"];
+-      const message = { command: "checkInlineMenuButtonFocused", portKey, token };
++    it.each(["checkInlineMenuButtonFocused", "openInlineVault"])(
++      "forwards %s to the background from the inline menu iframe",
++      (command) => {
++        const token = autofillInlineMenuContainer["token"];
++        const message = { command, portKey, token };
+ 
+-      postWindowMessage(message, "null", iframe.contentWindow as any);
++        postWindowMessage(message, "null", iframe.contentWindow as any);
+ 
+-      expect(port.postMessage).toHaveBeenCalledWith(message);
+-    });
++        expect(port.postMessage).toHaveBeenCalledWith(message);
++      },
++    );
+ 
+     it("posts a message to the inline menu iframe from the parent", () => {
+       const message = { command: "checkInlineMenuButtonFocused", portKey };
 diff --git a/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/autofill-inline-menu-container.ts b/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/autofill-inline-menu-container.ts
 index abf4b00d6c3065ba9be75d7062793b1bdbc6138a..ede40deba5956f54b317a475c9e9bb8df4a62fb9 100644
 --- a/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/autofill-inline-menu-container.ts

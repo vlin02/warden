@@ -53,6 +53,114 @@ index 82ecf059e81a1b5d83ac4ccd9c82f4be739fd087..98f335009eb7a0c2fa31ce513b4814d6
      await this.mainContextMenuHandler?.noAccess();
      await this.systemService.clearPendingClipboard();
      await this.processReloadService.reloadProcess();
+diff --git a/apps/browser/src/background/runtime.background.spec.ts b/apps/browser/src/background/runtime.background.spec.ts
+index 017d84e6f072208219c004fe56425bf5cd13ba7d..3a8b903b8784900a7f8eff29e65eff884bb0cd24 100644
+--- a/apps/browser/src/background/runtime.background.spec.ts
++++ b/apps/browser/src/background/runtime.background.spec.ts
+@@ -3,7 +3,8 @@ import { BehaviorSubject, of } from "rxjs";
+ 
+ import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
+ import { LogoutReason } from "@bitwarden/common/auth/logout";
+-import { ExtensionCommand } from "@bitwarden/common/autofill/constants";
++import { AutofillOverlayVisibility, ExtensionCommand } from "@bitwarden/common/autofill/constants";
++import { AutofillSettingsServiceAbstraction } from "@bitwarden/common/autofill/services/autofill-settings.service";
+ import { DomainSettingsService } from "@bitwarden/common/autofill/services/domain-settings.service";
+ import { ConfigService } from "@bitwarden/common/platform/abstractions/config/config.service";
+ import {
+@@ -48,6 +49,7 @@ import {
+ import { BrowserApi } from "../platform/browser/browser-api";
+ import BrowserPopupUtils from "../platform/browser/browser-popup-utils";
+ import { BrowserEnvironmentService } from "../platform/services/browser-environment.service";
++import BrowserInitialInstallService from "../platform/services/browser-initial-install.service";
+ import { BrowserPlatformUtilsService } from "../platform/services/platform-utils/browser-platform-utils.service";
+ 
+ import MainBackground from "./main.background";
+@@ -56,6 +58,8 @@ import RuntimeBackground from "./runtime.background";
+ jest.mock("../auth/popup/utils/auth-popout-window");
+ 
+ type RuntimeBackgroundOverrides = {
++  settings?: MockProxy<AutofillSettingsServiceAbstraction>;
++  install?: MockProxy<BrowserInitialInstallService>;
+   main?: MockProxy<MainBackground>;
+   logService?: MockProxy<LogService>;
+   /**
+@@ -74,6 +78,8 @@ type RuntimeBackgroundOverrides = {
+ };
+ 
+ function createRuntimeBackground({
++  settings = mock<AutofillSettingsServiceAbstraction>(),
++  install = mock<BrowserInitialInstallService>(),
+   main = mock<MainBackground>(),
+   logService = mock<LogService>(),
+   accountService = undefined as any,
+@@ -91,7 +97,7 @@ function createRuntimeBackground({
+     main,
+     mock<AutofillService>(),
+     mock<BrowserPlatformUtilsService>(),
+-    undefined as any, // autofillSettingsService
++    settings,
+     environmentService as any,
+     messagingService as any,
+     logService,
+@@ -100,7 +106,7 @@ function createRuntimeBackground({
+     accountService,
+     undefined as any, // lockService
+     undefined as any, // billingAccountProfileStateService
+-    undefined as any, // browserInitialInstallService
++    install,
+     autofillLifecycleService as any,
+     undefined as any, // defaultPasswordManagerPromptStateAccessor
+     autofillOrchestrator,
+@@ -109,6 +115,49 @@ function createRuntimeBackground({
+   );
+ }
+ 
++describe("Warden install", () => {
++  afterEach(() => {
++    jest.useRealTimers();
++  });
++
++  it.each(["install", "update"])(
++    "only sets defaults on fresh installs and skips the welcome page on %s",
++    async (reason) => {
++      (chrome.runtime as any).onInstalled = { addListener: jest.fn() };
++      const settings = mock<AutofillSettingsServiceAbstraction>();
++      const install = mock<BrowserInitialInstallService>();
++      Object.defineProperty(install, "extensionInstalled$", { value: of(false) });
++      const environmentService = mock<BrowserEnvironmentService>();
++      environmentService.hasManagedEnvironment.mockResolvedValue(true);
++      const configService = mock<ConfigService>();
++      configService.getFeatureFlag.mockResolvedValue(false);
++      const runtime = createRuntimeBackground({
++        settings,
++        install,
++        environmentService,
++        configService,
++      });
++      runtime["onInstalledReason"] = reason;
++      jest.useFakeTimers();
++      await runtime["checkOnInstalled"]();
++      await jest.runOnlyPendingTimersAsync();
++      expect(runtime["onInstalledReason"]).toBeNull();
++
++      expect(install.displayWelcomePage).not.toHaveBeenCalled();
++      if (reason === "install") {
++        expect(settings.setInlineMenuVisibility).toHaveBeenCalledWith(
++          AutofillOverlayVisibility.OnFieldFocus,
++        );
++        expect(environmentService.setUrlsToManagedEnvironment).toHaveBeenCalled();
++        expect(install.setExtensionInstalled).toHaveBeenCalledWith(true);
++      } else {
++        expect(settings.setInlineMenuVisibility).not.toHaveBeenCalled();
++        expect(install.setExtensionInstalled).not.toHaveBeenCalled();
++      }
++    },
++  );
++});
++
+ // The popup round-trips its collect and fill through the background, and
+ // collectPageDetailsResponse is not routed to the orchestrator (it sends its own collects and
+ // consumes the responses internally).
 diff --git a/apps/browser/src/background/runtime.background.ts b/apps/browser/src/background/runtime.background.ts
 index aa416e445bd7dd2c43bce0b43bd5b7347acb981c..99504936c8d91a6ff96b80975960964ff6ceb36a 100644
 --- a/apps/browser/src/background/runtime.background.ts

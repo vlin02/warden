@@ -1,0 +1,38 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
+  "files": {
+    "includes": [
+      "tools/**/*.ts",
+      "tests/**/*.ts",
+      "src/*.css",
+      "src/*.scss",
+      "biome.json",
+      "tsconfig.json",
+      "package.json",
+      ".vscode/*.json",
+      ".github/workflows/*.yml",
+      "!!var",
+      "!!dist"
+    ]
+  },
+  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
+  "linter": {
+    "rules": {
+      "preset": "recommended",
+      "correctness": { "noUndeclaredVariables": "error" },
+      "style": { "useSingleVarDeclarator": "error", "useBlockStatements": "error" }
+    }
+  },
+  "assist": { "enabled": false },
+  "overrides": [
+    {
+      "includes": ["src/*.css", "src/*.scss"],
+      "linter": {
+        "rules": {
+          "style": { "noDescendingSpecificity": "off" },
+          "complexity": { "noImportantStyles": "off" }
+        }
+      }
+    }
+  ]
+}

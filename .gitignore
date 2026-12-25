@@ -4,3 +4,9 @@
 .DS_Store
 *.log
 .env*
+/Warden-source.zip
+.npmrc
+*.csv
+*.pem
+*.key
+*.crx

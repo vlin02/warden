@@ -10,18 +10,22 @@
   },
   "scripts": {
     "setup": "./setup",
-    "save": "node tools/source.js save",
-    "format": "prettier --write tools src .vscode .github package.json",
-    "format:check": "prettier --check tools src .vscode .github package.json",
-    "pretest": "node tools/source.js assets",
-    "test": "node tools/test.js",
-    "check": "npm run format:check && node tools/source.js check && npm test && npm run build",
-    "prebuild": "node tools/source.js assets",
-    "build": "npm --prefix var/clients run build:prod:chrome --workspace @bitwarden/browser && node tools/release.js",
-    "upstream": "node tools/source.js upstream"
+    "save": "node tools/source.ts save",
+    "archive": "git diff --quiet HEAD -- && git archive --format=zip --prefix=Warden/ --output=Warden-source.zip HEAD",
+    "upstream": "node tools/source.ts upstream",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "lint": "biome lint .",
+    "typecheck": "tsc",
+    "test:tools": "node --test tests/*.test.ts",
+    "test": "node tools/test.ts",
+    "build": "node tools/build.ts",
+    "check": "tsc && biome check . && npm run test:tools && npm test && npm run build"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.12",
     "@resvg/resvg-js": "2.6.2",
-    "prettier": "3.8.3"
+    "@types/node": "24.19.5",
+    "typescript": "7.1.2"
   }
 }

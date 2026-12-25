@@ -221,8 +221,8 @@ html.browser_chrome:not(.body-full) {
     bit-table-toolbar > div > div:has(bit-search) {
       padding-block: 0.375rem;
       &:has(> button[bitIconButton], > div > button[bitIconButton]):not(
-          :has(> bit-button-group:not(:empty))
-        ) {
+        :has(> bit-button-group:not(:empty))
+      ) {
         margin: 0.375rem 0.75rem;
         padding: 0;
         column-gap: 0;

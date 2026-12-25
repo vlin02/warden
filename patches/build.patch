@@ -1,0 +1,38 @@
+diff --git a/apps/browser/webpack.base.js b/apps/browser/webpack.base.js
+index d66420211563d7b93128051214dba491d4c58757..b8c6e0699a72b1c11a0b41cc067986cb8fde244c 100644
+--- a/apps/browser/webpack.base.js
++++ b/apps/browser/webpack.base.js
+@@ -2,6 +2,7 @@ const path = require("path");
+ const webpack = require("webpack");
+ const HtmlWebpackPlugin = require("html-webpack-plugin");
+ const CopyWebpackPlugin = require("copy-webpack-plugin");
++const { LicenseWebpackPlugin } = require("license-webpack-plugin");
+ const MiniCssExtractPlugin = require("mini-css-extract-plugin");
+ const { AngularWebpackPlugin } = require("@ngtools/webpack");
+ const TerserPlugin = require("terser-webpack-plugin");
+@@ -131,6 +132,7 @@ module.exports.buildConfig = function buildConfig(params) {
+     new webpack.SourceMapDevToolPlugin({
+       exclude: [/content\/.*/, /notification\/.*/, /overlay\/.*/],
+       filename: "[file].map",
++      append: ENV !== "production" ? undefined : false,
+     }),
+     new webpack.DefinePlugin({
+       "process.env": {
+@@ -576,5 +578,17 @@ module.exports.buildConfig = function buildConfig(params) {
+     configs.push(backgroundConfig);
+   }
+ 
++  if (ENV === "production" && browser === "chrome") {
++    for (const config of configs) {
++      config.plugins.push(
++        new LicenseWebpackPlugin({
++          perChunkOutput: false,
++          outputFilename: "licenses/" + config.name + ".LICENSE.txt",
++          skipChildCompilers: true,
++        }),
++      );
++    }
++  }
++
+   return configs;
+ };

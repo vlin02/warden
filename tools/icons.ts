@@ -16,15 +16,19 @@ export const fieldIcons = `export const logoIcon = ${JSON.stringify(icon)};
 export const logoLockedIcon = ${JSON.stringify(locked)};
 `;
 
-export function writeIcons(folder) {
+export function writeIcons(folder: string) {
   for (const file of readdirSync(folder)) {
     const match = /^(icon|berry)(\d+)(_gray|_locked)?\.png$/.exec(file);
-    if (file.includes("_safari")) rmSync(folder + "/" + file);
-    if (!match) continue;
+    if (file.includes("_safari")) {
+      rmSync(`${folder}/${file}`);
+    }
+    if (!match) {
+      continue;
+    }
     const [, name, width, state] = match;
     const svg =
       name === "berry" ? alert : state === "_locked" ? locked : state === "_gray" ? gray : icon;
     const image = new Resvg(svg, { fitTo: { mode: "width", value: Number(width) } });
-    writeFileSync(folder + "/" + file, image.render().asPng());
+    writeFileSync(`${folder}/${file}`, image.render().asPng());
   }
 }

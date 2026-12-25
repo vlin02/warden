@@ -1969,6 +1969,43 @@ index a1e89640db807dba841a959d3498c7ddcf0ba74c..bf2ecbf0c2a9bc2bc8b9e21db3eb8aa6
    });
  
    return popoutWindow.id;
+diff --git a/libs/common/src/vault/services/default-change-login-password.service.spec.ts b/libs/common/src/vault/services/default-change-login-password.service.spec.ts
+index 6891f0fa00db07e28b7ba2851319c6357e7ff351..cc3fd31abe035e45f4ebcdd51da11893195f3a44 100644
+--- a/libs/common/src/vault/services/default-change-login-password.service.spec.ts
++++ b/libs/common/src/vault/services/default-change-login-password.service.spec.ts
+@@ -90,15 +90,14 @@ describe("DefaultChangeLoginPasswordService", () => {
+     expect(url).toBeNull();
+   });
+ 
+-  it("should call the icons url endpoint", async () => {
++  it("sends only the origin to the icons service and keeps the full fallback locally", async () => {
++    const uri = "https://example.com/sign-in?next=account#section";
+     const cipher = {
+       type: CipherType.Login,
+-      login: Object.assign(new LoginView(), {
+-        uris: [{ uri: "https://example.com" }],
+-      }),
++      login: Object.assign(new LoginView(), { uris: [{ uri }] }),
+     } as CipherView;
+ 
+-    await service.getChangePasswordUrl(cipher);
++    expect(await service.getChangePasswordUrl(cipher)).toBe(uri);
+ 
+     expect(mockApiService.fetch).toHaveBeenCalledWith(
+       expect.objectContaining({
+diff --git a/libs/common/src/vault/services/default-change-login-password.service.ts b/libs/common/src/vault/services/default-change-login-password.service.ts
+index 49369cd06c5e2eaa29f8c56d78011e6b017b5834..b40d9bd97cb10c5f317dda5bb1c6d3ef68b10e2b 100644
+--- a/libs/common/src/vault/services/default-change-login-password.service.ts
++++ b/libs/common/src/vault/services/default-change-login-password.service.ts
+@@ -44,7 +44,7 @@ export class DefaultChangeLoginPasswordService implements ChangeLoginPasswordSer
+     }
+ 
+     for (const url of urls) {
+-      const wellKnownChangeUrl = await this.fetchWellKnownChangePasswordUri(url.href);
++      const wellKnownChangeUrl = await this.fetchWellKnownChangePasswordUri(url.origin + "/");
+ 
+       if (wellKnownChangeUrl) {
+         return wellKnownChangeUrl;
 diff --git a/libs/common/src/vault/services/vault-settings/vault-settings.service.spec.ts b/libs/common/src/vault/services/vault-settings/vault-settings.service.spec.ts
 index 79491b727466ff3eb557815df6c913e0539007b3..eb7e225a656ca605800f82e294ce19ad5ad1cdbf 100644
 --- a/libs/common/src/vault/services/vault-settings/vault-settings.service.spec.ts
