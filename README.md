@@ -4,7 +4,4 @@
 <h1 align="center">Warden</h1>
 <p align="center">A bit more chrome-native Bitwarden</p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/dark.png">
-  <img src="screenshots/light.png" alt="Warden’s vault, autofill suggestions and passkey picker with fictional accounts">
-</picture>
+![Warden in dark mode. Click a vault row to fill or the arrow for details. Choose an autofill suggestion in the field or a passkey for the displayed site. All accounts are fictional.](screenshots/warden.png)
