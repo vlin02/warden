@@ -5,6 +5,7 @@ import { prepare, tree } from "./source.ts";
 const suites = {
   "apps/browser":
     "src/(platform/badge/|autofill/|popup/|platform/popup/|vault/popup/|tools/popup/|auth/popup/|dirt/health/popup/)|runtime.background.spec|main.background.spec|browser-api.spec|browser-script-injector.service.spec",
+  "libs/vault": "src/cipher-view/",
   "libs/components":
     "src/(toast/|async-actions/|dialog/|filter-menu/|table/v2/bit-table-toolbar.component.spec)",
   "libs/common": "(vault-settings|default-change-login-password).service.spec.ts",

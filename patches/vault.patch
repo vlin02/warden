@@ -1,3 +1,16 @@
+diff --git a/apps/browser/src/vault/popup/components/vault/attachments/open-attachments/open-attachments.component.html b/apps/browser/src/vault/popup/components/vault/attachments/open-attachments/open-attachments.component.html
+index 1e9d63b709b1e4eb4bc999832340f32ea04571a6..2d1656be73fa5c764f3b5563c15b2a69ef923cbc 100644
+--- a/apps/browser/src/vault/popup/components/vault/attachments/open-attachments/open-attachments.component.html
++++ b/apps/browser/src/vault/popup/components/vault/attachments/open-attachments/open-attachments.component.html
+@@ -12,7 +12,7 @@
+     </div>
+     <ng-container slot="end">
+       <span class="tw-sr-only">{{ "popOutNewWindow" | i18n }}</span>
+-      <i class="bwi bwi-popout tw-text-muted" aria-hidden="true"></i>
++      <i class="bwi bwi-external-link tw-text-muted" aria-hidden="true"></i>
+     </ng-container>
+   </button>
+ </bit-item>
 diff --git a/apps/browser/src/vault/popup/components/vault/autofill-vault-list-items/autofill-vault-list-items.component.html b/apps/browser/src/vault/popup/components/vault/autofill-vault-list-items/autofill-vault-list-items.component.html
 index b241dff71358dfcee51e5f1d8d61b449b440fe07..7312537892cfd6daf4c2827378d7d432b0151f17 100644
 --- a/apps/browser/src/vault/popup/components/vault/autofill-vault-list-items/autofill-vault-list-items.component.html
@@ -1420,6 +1433,81 @@ index 94806bcee3e70133bf0cafb163e8fb5c6523e981..fac5cd348e49e9e40298f1d923a55f19
  
          flush();
          fixture.destroy();
+diff --git a/apps/browser/src/vault/popup/components/vault/view/view.component.html b/apps/browser/src/vault/popup/components/vault/view/view.component.html
+index 8e605c24e130ee132fdcc656801f468437a80ec0..90201c8c00a703252bd81ad64af79428e5a06f99 100644
+--- a/apps/browser/src/vault/popup/components/vault/view/view.component.html
++++ b/apps/browser/src/vault/popup/components/vault/view/view.component.html
+@@ -1,5 +1,11 @@
+ <popup-page>
+-  <popup-header slot="header" [pageTitle]="headerText" showBackButton>
++  <popup-header
++    slot="header"
++    [pageTitle]="headerText"
++    showBackButton
++    hideTitleBar
++    [vaultHome]="vaultHome"
++  >
+     <ng-container slot="end">
+       @if (cipher?.isArchived) {
+         <button type="button" bit-chip-action [label]="'archived' | i18n"></button>
+@@ -10,24 +16,10 @@
+ 
+   @if (cipher) {
+     <app-cipher-view [cipher]="cipher">
+-      @if (showAutofillButton()) {
+-        <button
+-          type="button"
+-          class="tw-mt-4"
+-          slot="button"
+-          bitButton
+-          buttonType="primary"
+-          block
+-          (click)="doAutofill()"
+-        >
+-          {{ "autofillVerb" | i18n }}
+-        </button>
+-      }
+       @if (allows(RestrictedCipherAction.Share)) {
+         <app-share-button
+-          [cipher]="cipher"
+-          class="tw-mt-4"
+           slot="button"
++          [cipher]="cipher"
+           [skipPasswordPrompt]="true"
+         ></app-share-button>
+       }
+@@ -37,8 +29,15 @@
+   @if (showFooter$ | async) {
+     <popup-footer slot="footer">
+       @if (!cipher.isDeleted) {
++        @if (showAutofillButton()) {
++          <button type="button" bitButton size="small" buttonType="primary" (click)="doAutofill()">
++            {{ "fill" | i18n }}
++          </button>
++        }
+         <button
+-          buttonType="primary"
++          buttonType="secondary"
++          startIcon="bwi-pencil"
++          size="small"
+           type="button"
+           bitButton
+           [disabled]="!canEdit()"
+diff --git a/apps/browser/src/vault/popup/components/vault/view/view.component.ts b/apps/browser/src/vault/popup/components/vault/view/view.component.ts
+index aa9feed6cda3ab027f6cffaa26b393d29ba86731..49e33a9ef209f55bae764cd664bbd701fef98d99 100644
+--- a/apps/browser/src/vault/popup/components/vault/view/view.component.ts
++++ b/apps/browser/src/vault/popup/components/vault/view/view.component.ts
+@@ -124,6 +124,10 @@ export class ViewComponent {
+ 
+   private activeUserId: UserId;
+ 
++  protected readonly vaultHome = !BrowserPopupUtils.inSingleActionPopout(
++    window,
++    VaultPopoutType.viewVaultItem,
++  );
+   headerText: string;
+   /** The shown view: the revealed view of a restricted cipher while one exists, else the stored one. */
+   cipher: CipherView;
 diff --git a/apps/browser/src/vault/popup/services/vault-popup-autofill.service.spec.ts b/apps/browser/src/vault/popup/services/vault-popup-autofill.service.spec.ts
 index 1183d0a6faedf1ca233b2bfa158ae84b51ebddc1..369a0637a9d441de96f4a4866caec2378c15a537 100644
 --- a/apps/browser/src/vault/popup/services/vault-popup-autofill.service.spec.ts
@@ -2051,6 +2139,19 @@ index 518d593c0eeddd2154c3d9742d02e66435743abc..0ae4d7d10030d9b7d2ab69d5b6f92d54
          <button
            bitButton
            size="small"
+diff --git a/apps/browser/src/vault/popup/settings/vault-settings.component.html b/apps/browser/src/vault/popup/settings/vault-settings.component.html
+index 8eabcb43e0c5cb8001a684bf720ed5344923f3bd..46b2c31daca52329d1d754f62b6835768021ec1f 100644
+--- a/apps/browser/src/vault/popup/settings/vault-settings.component.html
++++ b/apps/browser/src/vault/popup/settings/vault-settings.component.html
+@@ -23,7 +23,7 @@
+         </div>
+         <ng-container slot="end">
+           <span class="tw-sr-only">{{ "popOutNewWindow" | i18n }}</span>
+-          <i class="bwi bwi-popout tw-text-muted" aria-hidden="true"></i>
++          <i class="bwi bwi-external-link tw-text-muted" aria-hidden="true"></i>
+         </ng-container>
+       </button>
+     </bit-item>
 diff --git a/apps/browser/src/vault/popup/utils/vault-popout-window.spec.ts b/apps/browser/src/vault/popup/utils/vault-popout-window.spec.ts
 index 15aef177db9dd680483bcc1352330856dacf44b1..f9b6d64766a5765ac7975d95bb07d769fe66f9ff 100644
 --- a/apps/browser/src/vault/popup/utils/vault-popout-window.spec.ts
@@ -2157,3 +2258,181 @@ index d775d6c43a9994b85fdb0cd734a4d154c1c26d70..e9623e1f0a9e00f460957bbed7090bab
  
    private showAtRiskPasswordNotificationsState: ActiveUserState<boolean> =
      this.stateProvider.getActive(SHOW_AT_RISK_PASSWORD_NOTIFICATIONS);
+diff --git a/libs/vault/src/cipher-view/card-details/card-details-view.component.html b/libs/vault/src/cipher-view/card-details/card-details-view.component.html
+index af7f4178ce52b669c6a3d94cc05f06ec186312f2..5c08da8683e2d0c577337cba4780ac90011b9c85 100644
+--- a/libs/vault/src/cipher-view/card-details/card-details-view.component.html
++++ b/libs/vault/src/cipher-view/card-details/card-details-view.component.html
+@@ -1,6 +1,7 @@
+ <section class="tw-mb-5 bit-compact:tw-mb-4">
+   <bit-section-header>
+     <h2 bitTypography="h6">{{ setSectionTitle }}</h2>
++    <span slot="end"><ng-content></ng-content></span>
+   </bit-section-header>
+   <read-only-cipher-card>
+     @if (card.cardholderName) {
+diff --git a/libs/vault/src/cipher-view/cipher-view.component.html b/libs/vault/src/cipher-view/cipher-view.component.html
+index 1e4ddfb8f20d06ba53e29e712676b57221d738e2..3875015849166e0fbcf6e2f084c2b431516dc12e 100644
+--- a/libs/vault/src/cipher-view/cipher-view.component.html
++++ b/libs/vault/src/cipher-view/cipher-view.component.html
+@@ -1,10 +1,4 @@
+ @if (!!cipher()) {
+-  @if (cardIsExpired()) {
+-    <bit-callout type="info" [title]="'cardExpiredTitle' | i18n">
+-      {{ "cardExpiredMessage" | i18n }}
+-    </bit-callout>
+-  }
+-
+   <!-- HELPER TEXT -->
+   @if (cipher()?.isDeleted && !cipher()?.edit) {
+     <p class="tw-text-muted" bitTypography="helper">
+@@ -19,6 +13,7 @@
+     [collections]="resolvedCollections()"
+     [folder]="resolvedFolder()"
+     [hideOwner]="isAdminConsole()"
++    [showEmptyDetails]="false"
+     [isAdminConsole]="isAdminConsole()"
+   >
+     <ng-content select="[slot=button]"></ng-content>
+@@ -57,7 +52,17 @@
+ 
+   <!-- CARD DETAILS -->
+   @if (hasCard()) {
+-    <app-card-details-view [cipher]="cipher()"></app-card-details-view>
++    <app-card-details-view [cipher]="cipher()">
++      @if (cardIsExpired()) {
++        <span
++          class="tw-text-sm tw-font-medium tw-text-fg-danger"
++          [title]="'cardExpiredMessage' | i18n"
++        >
++          {{ "cardExpiredTitle" | i18n }}
++          <span class="tw-sr-only">{{ "cardExpiredMessage" | i18n }}</span>
++        </span>
++      }
++    </app-card-details-view>
+   }
+ 
+   <!-- IDENTITY SECTIONS -->
+diff --git a/libs/vault/src/cipher-view/cipher-view.component.spec.ts b/libs/vault/src/cipher-view/cipher-view.component.spec.ts
+index 3dace28a074f3957e962246ae878472c648eeb9c..c96badaaa7b3a0f375d58c406e2cdd4bfbcfbb61 100644
+--- a/libs/vault/src/cipher-view/cipher-view.component.spec.ts
++++ b/libs/vault/src/cipher-view/cipher-view.component.spec.ts
+@@ -273,7 +273,7 @@ describe("CipherViewComponent", () => {
+     }
+ 
+     const SECTIONS = [
+-      "bit-callout",
++      "app-card-details-view",
+       "app-item-details-v2",
+       "test-cipher-view-banner",
+       "app-login-credentials-view",
+@@ -327,7 +327,7 @@ describe("CipherViewComponent", () => {
+       expect(banner.isAdminConsole()).toBe(true);
+     });
+ 
+-    it("keeps the general vault callouts above the item details", async () => {
++    it("marks expired cards beside the card fields unless warnings are disabled", async () => {
+       await setupRealTemplate(true);
+       const cipher = new CipherView();
+       cipher.id = "cipher-id";
+@@ -340,11 +340,16 @@ describe("CipherViewComponent", () => {
+       fixture.detectChanges();
+ 
+       expect(renderedSections()).toEqual([
+-        "bit-callout",
+         "app-item-details-v2",
+         "test-cipher-view-banner",
++        "app-card-details-view",
+         "app-item-history-v2",
+       ]);
++      const card = fixture.nativeElement.querySelector("app-card-details-view");
++      expect(card.textContent).toContain("cardExpiredTitle");
++      fixture.componentRef.setInput("hideExpiredCardWarning", true);
++      fixture.detectChanges();
++      expect(card.textContent).not.toContain("cardExpiredTitle");
+     });
+   });
+ 
+diff --git a/libs/vault/src/cipher-view/cipher-view.component.ts b/libs/vault/src/cipher-view/cipher-view.component.ts
+index 71757407b305242fd14ad7aed3c4b61fede8d798..453b05c043833ca3b8b107ccdf49cab2fc9841d9 100644
+--- a/libs/vault/src/cipher-view/cipher-view.component.ts
++++ b/libs/vault/src/cipher-view/cipher-view.component.ts
+@@ -31,7 +31,7 @@ import { CipherType } from "@bitwarden/common/vault/enums";
+ import { CipherView } from "@bitwarden/common/vault/models/view/cipher.view";
+ import { FolderView } from "@bitwarden/common/vault/models/view/folder.view";
+ import { SecurityTaskType, TaskService } from "@bitwarden/common/vault/tasks";
+-import { CalloutModule, SearchModule, TypographyModule } from "@bitwarden/components";
++import { SearchModule, TypographyModule } from "@bitwarden/components";
+ 
+ import { CIPHER_VIEW_BANNER, CipherViewBanner } from "../tokens/cipher-view-banner.token";
+ 
+@@ -55,7 +55,6 @@ import { ViewIdentitySectionsComponent } from "./view-identity-sections/view-ide
+   selector: "app-cipher-view",
+   templateUrl: "cipher-view.component.html",
+   imports: [
+-    CalloutModule,
+     CommonModule,
+     SearchModule,
+     JslibModule,
+diff --git a/libs/vault/src/cipher-view/item-details/item-details-v2.component.html b/libs/vault/src/cipher-view/item-details/item-details-v2.component.html
+index e8e14dc63944f01c428941e3d9a83a66896d9efd..ca036a91afd99d9c8544d475f07dcc34a9dbfe6f 100644
+--- a/libs/vault/src/cipher-view/item-details/item-details-v2.component.html
++++ b/libs/vault/src/cipher-view/item-details/item-details-v2.component.html
+@@ -13,6 +13,7 @@
+       <h2
+         bitTypography="h4"
+         class="tw-ml-2 tw-mt-2 tw-select-auto tw-flex-1 tw-min-w-0 tw-break-all tw-line-clamp-2"
++        [attr.aria-level]="vfo1Enabled() ? 1 : null"
+         data-testid="item-name"
+       >
+         {{ cipher().name }}
+@@ -30,7 +31,7 @@
+       }
+     </div>
+     <ng-container>
+-      <div class="tw-flex tw-flex-col tw-mt-2 md:tw-flex-row md:tw-flex-wrap">
++      <div class="warden-location tw-flex tw-flex-wrap">
+         @if (!cipher().organizationId && !hideOwner() && vfo1Enabled()) {
+           <span
+             class="tw-flex tw-items-center tw-mt-2 tw-mr-4"
+diff --git a/libs/vault/src/cipher-view/item-history/item-history-v2.component.html b/libs/vault/src/cipher-view/item-history/item-history-v2.component.html
+index 8d29fc73d64f5f05f38964b798c9e689a281fa6d..11c9dcc929a273e29a72d74bf3407b63fb7ca403 100644
+--- a/libs/vault/src/cipher-view/item-history/item-history-v2.component.html
++++ b/libs/vault/src/cipher-view/item-history/item-history-v2.component.html
+@@ -1,7 +1,5 @@
+-<bit-section disableMargin>
+-  <bit-section-header>
+-    <h2 bitTypography="h6">{{ "itemHistory" | i18n }}</h2>
+-  </bit-section-header>
++<details class="warden-disclosure">
++  <summary>{{ "itemHistory" | i18n }}</summary>
+   @if (vfo1Foundation()) {
+     <bit-card-segmented>
+       @for (row of historyRows; track $index) {
+@@ -59,4 +57,4 @@
+       }
+     </bit-card>
+   }
+-</bit-section>
++</details>
+diff --git a/libs/vault/src/cipher-view/item-history/item-history-v2.component.ts b/libs/vault/src/cipher-view/item-history/item-history-v2.component.ts
+index 013f86bf1357cbfa052cc4eefcbec0f2aa7c4f5d..8980598b692a508f3af9e4c7ef2d1dd1fadd9bcf 100644
+--- a/libs/vault/src/cipher-view/item-history/item-history-v2.component.ts
++++ b/libs/vault/src/cipher-view/item-history/item-history-v2.component.ts
+@@ -16,8 +16,6 @@ import {
+   CardComponent,
+   CardContentComponent,
+   LinkModule,
+-  SectionComponent,
+-  SectionHeaderComponent,
+   SegmentedCardComponent,
+   TypographyModule,
+ } from "@bitwarden/components";
+@@ -33,8 +31,6 @@ import {
+     RouterModule,
+     CardComponent,
+     CardContentComponent,
+-    SectionComponent,
+-    SectionHeaderComponent,
+     SegmentedCardComponent,
+     TypographyModule,
+     ButtonModule,

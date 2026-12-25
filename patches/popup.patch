@@ -11,8 +11,20 @@ index 78c828043e556a19892e8273976c1045760e95a5..23511231576da2a314664190171d4afb
    </head>
    <body></body>
  </html>
+diff --git a/apps/browser/src/platform/popup/components/pop-out.component.html b/apps/browser/src/platform/popup/components/pop-out.component.html
+index a8b68692d05962115b67f70a32994bc1e3395c07..33eec2b143b821fd3bec35b9882a2fbf37680f83 100644
+--- a/apps/browser/src/platform/popup/components/pop-out.component.html
++++ b/apps/browser/src/platform/popup/components/pop-out.component.html
+@@ -1,6 +1,6 @@
+ <ng-container *ngIf="show">
+   <button
+-    bitIconButton="bwi-popout"
++    bitIconButton="bwi-external-link"
+     size="small"
+     type="button"
+     [buttonType]="buttonType()"
 diff --git a/apps/browser/src/platform/popup/layout/popup-header.component.html b/apps/browser/src/platform/popup/layout/popup-header.component.html
-index f7daa504d934548f8815856ddfb5ab3c8fa6703a..a2bc3315c89f4cdb7ed7870441c74bd22761bb79 100644
+index f7daa504d934548f8815856ddfb5ab3c8fa6703a..e1620ae74e4fb9231d9d214193ad27dd07292d44 100644
 --- a/apps/browser/src/platform/popup/layout/popup-header.component.html
 +++ b/apps/browser/src/platform/popup/layout/popup-header.component.html
 @@ -6,6 +6,9 @@
@@ -25,11 +37,101 @@ index f7daa504d934548f8815856ddfb5ab3c8fa6703a..a2bc3315c89f4cdb7ed7870441c74bd2
  </ng-template>
  
  <!-- Declared once and rendered into whichever bar is live, same as `endSlot` above. -->
+@@ -40,11 +43,25 @@
+           @if (titleBarSuppressed()) {
+             <ng-container *ngTemplateOutlet="backButtonSlot"></ng-container>
+           }
+-          <bit-svg
+-            class="tw-block tw-w-[120px] [&_path]:tw-fill-fg-nav"
+-            [content]="logo"
+-            [ariaLabel]="'appLogoLabel' | i18n"
+-          ></bit-svg>
++          <ng-template #wordmark>
++            <bit-svg
++              class="tw-block tw-w-[120px] [&_path]:tw-fill-fg-nav"
++              [content]="logo"
++              [ariaLabel]="'appLogoLabel' | i18n"
++            ></bit-svg>
++          </ng-template>
++          @if (vaultHome()) {
++            <a
++              routerLink="/tabs/vault"
++              class="warden-home"
++              [attr.aria-label]="'vault' | i18n"
++              [title]="'vault' | i18n"
++            >
++              <ng-container *ngTemplateOutlet="wordmark"></ng-container>
++            </a>
++          } @else {
++            <ng-container *ngTemplateOutlet="wordmark"></ng-container>
++          }
+         </div>
+         <div class="tw-inline-flex tw-items-center tw-gap-2">
+           <ng-container *ngTemplateOutlet="endSlot"></ng-container>
 diff --git a/apps/browser/src/platform/popup/layout/popup-header.component.spec.ts b/apps/browser/src/platform/popup/layout/popup-header.component.spec.ts
-index f4c7d8b309b43d5f75fefe6035f2b4eb5bbbc6e1..cf34ac4e89e586979ea152fb6b867ced9a52208c 100644
+index f4c7d8b309b43d5f75fefe6035f2b4eb5bbbc6e1..bb965cdca4ee255dc67a2e97a748a5df8104b832 100644
 --- a/apps/browser/src/platform/popup/layout/popup-header.component.spec.ts
 +++ b/apps/browser/src/platform/popup/layout/popup-header.component.spec.ts
-@@ -241,6 +241,13 @@ describe("PopupHeaderComponent", () => {
+@@ -1,6 +1,7 @@
+ import { ChangeDetectionStrategy, Component, ElementRef, signal } from "@angular/core";
+ import { ComponentFixture, TestBed } from "@angular/core/testing";
+ import { By } from "@angular/platform-browser";
++import { provideRouter } from "@angular/router";
+ import { BehaviorSubject } from "rxjs";
+ 
+ import { FeatureFlag } from "@bitwarden/common/enums/feature-flag.enum";
+@@ -21,6 +22,7 @@ import { PopupPageComponent } from "./popup-page.component";
+   template: `
+     <popup-header
+       [pageTitle]="pageTitle()"
++      [vaultHome]="home()"
+       [showBackButton]="showBackButton()"
+       [hideTitleBar]="hideTitleBar()"
+     >
+@@ -35,6 +37,7 @@ import { PopupPageComponent } from "./popup-page.component";
+   changeDetection: ChangeDetectionStrategy.OnPush,
+ })
+ class TestHostComponent {
++  readonly home = signal(false);
+   readonly pageTitle = signal("Send");
+   readonly showBackButton = signal(false);
+   readonly hideTitleBar = signal(false);
+@@ -102,12 +105,17 @@ describe("PopupHeaderComponent", () => {
+     await TestBed.configureTestingModule({
+       imports: [TestHostComponent],
+       providers: [
++        provideRouter([]),
+         { provide: ConfigService, useValue: { getFeatureFlag$: () => vfo1Enabled } },
+         { provide: PopupPageComponent, useValue: { isScrolled: signal(false) } },
+         { provide: PopupRouterCacheService, useValue: { back: jest.fn() } },
+         {
+           provide: I18nService,
+-          useValue: new I18nMockService({ back: "Back", appLogoLabel: "Bitwarden" }),
++          useValue: new I18nMockService({
++            back: "Back",
++            appLogoLabel: "Bitwarden",
++            vault: "Vault",
++          }),
+         },
+       ],
+     }).compileComponents();
+@@ -138,6 +146,15 @@ describe("PopupHeaderComponent", () => {
+     },
+   );
+ 
++  it("links the wordmark to the vault only on navigation pages", () => {
++    vfo1Enabled.next(true);
++    fixture.detectChanges();
++    expect(appBar().querySelector("a")).toBeNull();
++    fixture.componentInstance.home.set(true);
++    fixture.detectChanges();
++    expect(appBar().querySelector("a")?.getAttribute("href")).toBe("/tabs/vault");
++  });
++
+   it("reads the VFO1 flag", () => {
+     const configService = TestBed.inject(ConfigService);
+     const getFeatureFlag$ = jest.spyOn(configService, "getFeatureFlag$");
+@@ -241,6 +258,13 @@ describe("PopupHeaderComponent", () => {
          expect(collapsed()).toBe(false);
        });
  
@@ -44,7 +146,7 @@ index f4c7d8b309b43d5f75fefe6035f2b4eb5bbbc6e1..cf34ac4e89e586979ea152fb6b867ced
          await scrollTo(200);
  
 diff --git a/apps/browser/src/platform/popup/layout/popup-header.component.ts b/apps/browser/src/platform/popup/layout/popup-header.component.ts
-index 255081218985386d2d16e40f9b152d404124df11..7fd4608fc9a72c0cc43e1bc012bf7dac9b2ff478 100644
+index 255081218985386d2d16e40f9b152d404124df11..e4c5e073d901b5fb6556af9ca6d364c42f4e1f97 100644
 --- a/apps/browser/src/platform/popup/layout/popup-header.component.ts
 +++ b/apps/browser/src/platform/popup/layout/popup-header.component.ts
 @@ -5,6 +5,7 @@ import {
@@ -55,7 +157,15 @@ index 255081218985386d2d16e40f9b152d404124df11..7fd4608fc9a72c0cc43e1bc012bf7dac
    effect,
    inject,
    input,
-@@ -32,6 +33,8 @@ import {
+@@ -12,6 +13,7 @@ import {
+   viewChild,
+ } from "@angular/core";
+ import { toSignal } from "@angular/core/rxjs-interop";
++import { RouterLink } from "@angular/router";
+ import { of } from "rxjs";
+ 
+ import { JslibModule } from "@bitwarden/angular/jslib.module";
+@@ -32,6 +34,8 @@ import {
    TypographyModule,
  } from "@bitwarden/components";
  
@@ -64,7 +174,15 @@ index 255081218985386d2d16e40f9b152d404124df11..7fd4608fc9a72c0cc43e1bc012bf7dac
  import { PopupRouterCacheService } from "../view-cache/popup-router-cache.service";
  
  import { PopupPageComponent } from "./popup-page.component";
-@@ -50,6 +53,8 @@ import { PopupPageComponent } from "./popup-page.component";
+@@ -41,6 +45,7 @@ import { PopupPageComponent } from "./popup-page.component";
+   templateUrl: "popup-header.component.html",
+   imports: [
+     NgTemplateOutlet,
++    RouterLink,
+     TypographyModule,
+     IconButtonModule,
+     JslibModule,
+@@ -50,6 +55,8 @@ import { PopupPageComponent } from "./popup-page.component";
    changeDetection: ChangeDetectionStrategy.OnPush,
  })
  export class PopupHeaderComponent {
@@ -73,7 +191,16 @@ index 255081218985386d2d16e40f9b152d404124df11..7fd4608fc9a72c0cc43e1bc012bf7dac
    private readonly popupRouterCacheService = inject(PopupRouterCacheService);
    private readonly scrollCollapse = inject(ScrollCollapseService);
    private readonly scrollLayout = inject(ScrollLayoutService);
-@@ -124,11 +129,15 @@ export class PopupHeaderComponent {
+@@ -76,6 +83,8 @@ export class PopupHeaderComponent {
+     { initialValue: false },
+   );
+ 
++  readonly vaultHome = input(!!this.tabs, { transform: booleanAttribute });
++
+   protected readonly logo = flagEnabled("prereleaseBuild") ? BitwardenLogoBeta : BitwardenLogo;
+ 
+   /**
+@@ -124,11 +133,15 @@ export class PopupHeaderComponent {
     */
    private readonly region: CollapseRegion = { height: this.height };
  
@@ -90,7 +217,7 @@ index 255081218985386d2d16e40f9b152d404124df11..7fd4608fc9a72c0cc43e1bc012bf7dac
          return;
        }
  
-@@ -162,8 +171,7 @@ export class PopupHeaderComponent {
+@@ -162,8 +175,7 @@ export class PopupHeaderComponent {
  
    protected readonly titleBarHidden = computed(
      () =>
@@ -233,7 +360,7 @@ index f5f591e3cbdbb4b69647d0751645ce0745884336..83951a2e67bd69951989203543c7305d
      provide: DEFAULT_VAULT_TIMEOUT,
      useValue: VaultTimeoutStringType.OnRestart,
 diff --git a/apps/browser/src/popup/tabs-v2.component.html b/apps/browser/src/popup/tabs-v2.component.html
-index bde3aaa3d31806d74866a401e2253f20f8b68674..03ee4af2191f75cc10d2aff254bf4775d9ad35cf 100644
+index bde3aaa3d31806d74866a401e2253f20f8b68674..a87a7cbda342122bf439bffac5a7c0a5bb199836 100644
 --- a/apps/browser/src/popup/tabs-v2.component.html
 +++ b/apps/browser/src/popup/tabs-v2.component.html
 @@ -1,3 +1,47 @@
@@ -279,7 +406,7 @@ index bde3aaa3d31806d74866a401e2253f20f8b68674..03ee4af2191f75cc10d2aff254bf4775
 +    }
 +    @if (popOut?.show) {
 +      <button type="button" bitMenuItem (click)="popOut.expand()">
-+        <i slot="start" class="bwi bwi-popout" aria-hidden="true"></i>
++        <i slot="start" class="bwi bwi-external-link" aria-hidden="true"></i>
 +        {{ "popOutNewWindow" | i18n }}
 +      </button>
 +    }
@@ -466,6 +593,79 @@ index 9be48e64875cd7ba9be5c4ac28fe9eef53cca625..0921d57c3dae9092a34678b1767d3ee0
    </head>
    <body></body>
  </html>
+diff --git a/apps/browser/src/tools/popup/generator/credential-generator-history.component.html b/apps/browser/src/tools/popup/generator/credential-generator-history.component.html
+index 59e4ae444601ab056d8d30fb52d560ec8b93b914..d7c9f1f7ed56648cc61d7dea040087bcbd224dde 100644
+--- a/apps/browser/src/tools/popup/generator/credential-generator-history.component.html
++++ b/apps/browser/src/tools/popup/generator/credential-generator-history.component.html
+@@ -1,19 +1,13 @@
+ <popup-page>
+-  <popup-header slot="header" [pageTitle]="'generatorHistory' | i18n" showBackButton>
++  <popup-header slot="header" [pageTitle]="'generatorHistory' | i18n" showBackButton vaultHome>
+     <ng-container slot="end">
+       <app-pop-out></app-pop-out>
+     </ng-container>
+   </popup-header>
+   <bit-empty-credential-history *ngIf="!(hasHistory$ | async)" style="display: contents" />
+   <bit-credential-generator-history [account]="account$ | async" *ngIf="hasHistory$ | async" />
+-  <popup-footer slot="footer">
+-    <button
+-      [disabled]="!(hasHistory$ | async)"
+-      bitButton
+-      type="submit"
+-      buttonType="primary"
+-      (click)="clear()"
+-    >
++  <popup-footer slot="footer" *ngIf="hasHistory$ | async">
++    <button bitButton type="submit" buttonType="secondary" size="small" (click)="clear()">
+       {{ "clearHistory" | i18n }}
+     </button>
+   </popup-footer>
+diff --git a/apps/browser/src/tools/popup/generator/credential-generator.component.html b/apps/browser/src/tools/popup/generator/credential-generator.component.html
+index aed02b46178647306eda41305c772efb215a8d18..09e816d0991c58ffa30c928782a62ff897b43d82 100644
+--- a/apps/browser/src/tools/popup/generator/credential-generator.component.html
++++ b/apps/browser/src/tools/popup/generator/credential-generator.component.html
+@@ -1,15 +1,14 @@
+ <popup-page>
+-  <popup-header slot="header" [pageTitle]="'generator' | i18n">
++  <popup-header slot="header" [pageTitle]="'generator' | i18n" hideTitleBar>
+     <ng-container slot="end">
+       <app-pop-out />
+       <app-current-account />
+     </ng-container>
+   </popup-header>
++  <h1 class="tw-sr-only">{{ "generator" | i18n }}</h1>
+   <tools-credential-generator />
+-  <bit-item>
+-    <a type="button" bit-item-content routerLink="/generator-history">
+-      {{ "generatorHistory" | i18n }}
+-      <i slot="end" class="bwi bwi-angle-right" aria-hidden="true"></i>
+-    </a>
+-  </bit-item>
++  <a class="warden-history" routerLink="/generator-history">
++    {{ "generatorHistory" | i18n }}
++    <i class="bwi bwi-angle-right" aria-hidden="true"></i>
++  </a>
+ </popup-page>
+diff --git a/apps/browser/src/tools/popup/generator/credential-generator.component.ts b/apps/browser/src/tools/popup/generator/credential-generator.component.ts
+index a69a7f52a6fdfada53dac4a64eb05077bcfdebd6..92e67d1fde8b9827dbd317fdbda066b4b5e09888 100644
+--- a/apps/browser/src/tools/popup/generator/credential-generator.component.ts
++++ b/apps/browser/src/tools/popup/generator/credential-generator.component.ts
+@@ -2,7 +2,6 @@ import { Component } from "@angular/core";
+ import { RouterModule } from "@angular/router";
+ 
+ import { JslibModule } from "@bitwarden/angular/jslib.module";
+-import { ItemModule } from "@bitwarden/components";
+ import { GeneratorModule } from "@bitwarden/generator-components";
+ 
+ import { CurrentAccountComponent } from "../../../auth/popup/account-switching/current-account.component";
+@@ -23,7 +22,6 @@ import { PopupPageComponent } from "../../../platform/popup/layout/popup-page.co
+     PopupHeaderComponent,
+     PopupPageComponent,
+     RouterModule,
+-    ItemModule,
+   ],
+ })
+ export class CredentialGeneratorComponent {}
 diff --git a/apps/browser/src/tools/popup/send-v2/send-v2.component.html b/apps/browser/src/tools/popup/send-v2/send-v2.component.html
 index a8e8960046f4f5d2c95e70706dd267ed1c23a067..5db1eb0e69d02c6b28b637fe01479bcc283f73fe 100644
 --- a/apps/browser/src/tools/popup/send-v2/send-v2.component.html
@@ -631,6 +831,341 @@ index 7181130746da5a98cc68b73d337e98ac1a0f3e80..20bb2c449423fb60042cb6aec6676845
      await this.dialogRef.close();
    };
  
+diff --git a/libs/tools/generator/components/src/credential-generator.component.html b/libs/tools/generator/components/src/credential-generator.component.html
+index 13a289388f387890e1225237715576e7d29a4197..ac8366b4c2fafdf55063994f992866084c061878 100644
+--- a/libs/tools/generator/components/src/credential-generator.component.html
++++ b/libs/tools/generator/components/src/credential-generator.component.html
+@@ -13,11 +13,11 @@
+   }
+ </bit-toggle-group>
+ 
+-<nudge-generator-spotlight></nudge-generator-spotlight>
+-
++@let result = value$ | async;
++@let available = maybeAlgorithm$ | async;
+ <bit-card class="tw-flex tw-justify-between tw-mb-4">
+   <div class="tw-grow tw-flex tw-flex-col tw-justify-center tw-min-w-0">
+-    <bit-color-password class="tw-font-mono" [password]="value$ | async"></bit-color-password>
++    <bit-color-password class="tw-font-mono" [password]="result || '-'"></bit-color-password>
+     @if ((algorithm$ | async)?.id === Algorithm.passphrase) {
+       <p class="tw-mb-0 tw-mt-2 tw-text-sm tw-text-muted">
+         {{ "length" | i18n }}: {{ valueLength$ | async }}
+@@ -31,22 +31,26 @@
+       buttonType="primaryGhost"
+       (click)="generate(USER_REQUEST)"
+       [label]="credentialTypeGenerateLabel$ | async"
+-      [disabled]="!(algorithm$ | async)"
++      [disabled]="!available"
+     >
+       {{ credentialTypeGenerateLabel$ | async }}
+     </button>
+     <button
+       type="button"
+-      bitIconButton="bwi-clone"
+-      buttonType="primaryGhost"
++      bitButton
++      buttonType="primary"
++      size="small"
+       showToast
+-      [label]="credentialTypeCopyLabel$ | async"
+-      [appCopyClick]="value$ | async"
++      [attr.aria-label]="credentialTypeCopyLabel$ | async"
++      [appCopyClick]="result"
+       [valueLabel]="credentialTypeLabel$ | async"
+-      [disabled]="!(algorithm$ | async)"
+-    ></button>
++      [disabled]="!available || !result"
++    >
++      {{ "copy" | i18n }}
++    </button>
+   </div>
+ </bit-card>
++<nudge-generator-spotlight></nudge-generator-spotlight>
+ @let showAlgorithm = showAlgorithm$ | async;
+ @let account = account$ | async;
+ @switch (showAlgorithm?.id) {
+diff --git a/libs/tools/generator/components/src/credential-generator.component.ts b/libs/tools/generator/components/src/credential-generator.component.ts
+index 02858b5fc827a8039da9b4dd418af61e27908570..a553b81a0987330de7881beb0d83384343484900 100644
+--- a/libs/tools/generator/components/src/credential-generator.component.ts
++++ b/libs/tools/generator/components/src/credential-generator.component.ts
+@@ -48,6 +48,7 @@ import {
+   AriaDisableDirective,
+   TooltipDirective,
+   BitIconButtonComponent,
++  ButtonComponent,
+   CopyClickDirective,
+   SectionComponent,
+   SectionHeaderComponent,
+@@ -104,6 +105,7 @@ const NONE_SELECTED = "none";
+     AriaDisableDirective,
+     TooltipDirective,
+     BitIconButtonComponent,
++    ButtonComponent,
+     CopyClickDirective,
+     PasswordSettingsComponent,
+     PassphraseSettingsComponent,
+@@ -663,7 +665,7 @@ export class CredentialGeneratorComponent implements OnInit, OnChanges, OnDestro
+ 
+   /** Emits the last generated value. */
+   protected readonly value$ = this.generatedCredential$.pipe(
+-    map((generated) => generated?.credential ?? "-"),
++    map((generated) => generated?.credential ?? ""),
+   );
+ 
+   /** Emits the character count of the last generated value. */
+diff --git a/libs/tools/generator/components/src/passphrase-settings.component.html b/libs/tools/generator/components/src/passphrase-settings.component.html
+index d40e91f701315a8a04216fe90c5cb7796ad1fe56..5f176324b931d257dba44eaadd9de59e2ee98a8d 100644
+--- a/libs/tools/generator/components/src/passphrase-settings.component.html
++++ b/libs/tools/generator/components/src/passphrase-settings.component.html
+@@ -16,11 +16,17 @@
+             type="number"
+             (change)="save('numWords')"
+           />
+-          <bit-hint>{{ numWordsBoundariesHint$ | async }}</bit-hint>
++          <bit-hint [class.warden-range]="!belowRecommendation">{{
++            numWordsBoundariesHint$ | async
++          }}</bit-hint>
+         </bit-form-field>
+       </bit-card>
+     </div>
+-    <div>
++    <details class="warden-disclosure">
++      <summary>
++        {{ "customize" | i18n }}
++        <span class="tw-text-fg-danger">{{ "error" | i18n }}</span>
++      </summary>
+       <bit-card>
+         <bit-form-field>
+           <bit-label>{{ "wordSeparator" | i18n }}</bit-label>
+@@ -43,7 +49,7 @@
+           />
+           <bit-label>{{ "capitalize" | i18n }}</bit-label>
+         </bit-form-control>
+-        <bit-form-control [disableMargin]="!policyInEffect">
++        <bit-form-control disableMargin>
+           <input
+             bitCheckbox
+             formControlName="includeNumber"
+@@ -53,10 +59,10 @@
+           />
+           <bit-label>{{ "includeNumber" | i18n }}</bit-label>
+         </bit-form-control>
+-        @if (policyInEffect) {
+-          <p bitTypography="helper">{{ "generatorPolicyInEffect" | i18n }}</p>
+-        }
+       </bit-card>
+-    </div>
++    </details>
++    @if (policyInEffect) {
++      <p bitTypography="helper">{{ "generatorPolicyInEffect" | i18n }}</p>
++    }
+   </form>
+ </bit-section>
+diff --git a/libs/tools/generator/components/src/passphrase-settings.component.ts b/libs/tools/generator/components/src/passphrase-settings.component.ts
+index 6ab3020c688f84bb26ee651d7275f145920a57ff..7a9548ea189a4a286b3cb6fcfcf35d918ce699e6 100644
+--- a/libs/tools/generator/components/src/passphrase-settings.component.ts
++++ b/libs/tools/generator/components/src/passphrase-settings.component.ts
+@@ -159,7 +159,9 @@ export class PassphraseSettingsComponent implements OnInit, OnChanges, OnDestroy
+           constraints.numWords?.min?.toString(),
+           constraints.numWords?.max?.toString(),
+         );
+-        if ((state.numWords ?? 0) <= (constraints.numWords?.recommendation ?? 0)) {
++        this.belowRecommendation =
++          (state.numWords ?? 0) < (constraints.numWords?.recommendation ?? 0);
++        if (this.belowRecommendation) {
+           boundariesHint += this.i18nService.t(
+             "passphraseNumWordsRecommendationHint",
+             constraints.numWords?.recommendation?.toString(),
+@@ -213,6 +215,7 @@ export class PassphraseSettingsComponent implements OnInit, OnChanges, OnDestroy
+   /** display binding for enterprise policy notice */
+   protected policyInEffect: boolean = false;
+ 
++  protected belowRecommendation = false;
+   private numWordsBoundariesHint = new ReplaySubject<string>(1);
+ 
+   /** display binding for min/max constraints of `numWords` */
+diff --git a/libs/tools/generator/components/src/password-generator.component.html b/libs/tools/generator/components/src/password-generator.component.html
+index 824a225ec86f86fee0071bf00d254d09023b3a89..47b7d1ee359974bc941ecb2ca24ec036c35198f4 100644
+--- a/libs/tools/generator/components/src/password-generator.component.html
++++ b/libs/tools/generator/components/src/password-generator.component.html
+@@ -13,9 +13,11 @@
+     }
+   </bit-toggle-group>
+ }
++@let result = value$ | async;
++@let available = maybeAlgorithm$ | async;
+ <bit-card class="tw-flex tw-justify-between tw-mb-4">
+   <div class="tw-grow tw-flex tw-flex-col tw-justify-center tw-min-w-0">
+-    <bit-color-password class="tw-font-mono" [password]="value$ | async"></bit-color-password>
++    <bit-color-password class="tw-font-mono" [password]="result || '-'"></bit-color-password>
+     @if ((algorithm$ | async)?.id === Algorithm.passphrase) {
+       <p class="tw-mb-0 tw-mt-2 tw-text-sm tw-text-muted">
+         {{ "length" | i18n }}: {{ valueLength$ | async }}
+@@ -29,7 +31,7 @@
+       buttonType="primaryGhost"
+       (click)="generate(USER_REQUEST)"
+       [label]="credentialTypeGenerateLabel$ | async"
+-      [disabled]="!(algorithm$ | async)"
++      [disabled]="!available"
+     >
+       {{ credentialTypeGenerateLabel$ | async }}
+     </button>
+@@ -39,9 +41,9 @@
+       buttonType="primaryGhost"
+       showToast
+       [label]="credentialTypeCopyLabel$ | async"
+-      [appCopyClick]="value$ | async"
++      [appCopyClick]="result"
+       [valueLabel]="credentialTypeLabel$ | async"
+-      [disabled]="!(algorithm$ | async)"
++      [disabled]="!available || !result"
+     ></button>
+   </div>
+ </bit-card>
+diff --git a/libs/tools/generator/components/src/password-generator.component.ts b/libs/tools/generator/components/src/password-generator.component.ts
+index 9461327fbf494ab0a20fcd385c19d3da55f7f2db..def64febf84b33cb65509aaed3178baef080ba6a 100644
+--- a/libs/tools/generator/components/src/password-generator.component.ts
++++ b/libs/tools/generator/components/src/password-generator.component.ts
+@@ -330,7 +330,7 @@ export class PasswordGeneratorComponent implements OnInit, OnChanges, OnDestroy
+           });
+         } else {
+           this.log.debug("autogeneration disabled; clearing generated credential");
+-          this.value$.next("-");
++          this.value$.next("");
+         }
+       });
+     });
+diff --git a/libs/tools/generator/components/src/password-settings.component.html b/libs/tools/generator/components/src/password-settings.component.html
+index ebfdf84bcd91dac47b4e607e31d8654dd0d89a4f..2127a1e60076d26bad4d09f6fae2f17aa307b5e0 100644
+--- a/libs/tools/generator/components/src/password-settings.component.html
++++ b/libs/tools/generator/components/src/password-settings.component.html
+@@ -17,11 +17,17 @@
+             [max]="lengthMax"
+             (change)="save('length')"
+           />
+-          <bit-hint>{{ lengthBoundariesHint$ | async }}</bit-hint>
++          <bit-hint [class.warden-range]="!belowRecommendation">{{
++            lengthBoundariesHint$ | async
++          }}</bit-hint>
+         </bit-form-field>
+       </bit-card>
+     </div>
+-    <div>
++    <details class="warden-disclosure">
++      <summary>
++        {{ "customize" | i18n }}
++        <span class="tw-text-fg-danger">{{ "error" | i18n }}</span>
++      </summary>
+       <bit-card>
+         <div class="tw-mb-4">{{ "include" | i18n }}</div>
+         <div class="tw-mb-4 tw-flex tw-flex-wrap tw-gap-4 sm:tw-gap-8">
+@@ -102,7 +108,7 @@
+             />
+           </bit-form-field>
+         </div>
+-        <bit-form-control [disableMargin]="!policyInEffect">
++        <bit-form-control disableMargin>
+           <input
+             bitCheckbox
+             type="checkbox"
+@@ -111,10 +117,10 @@
+           />
+           <bit-label>{{ "avoidAmbiguous" | i18n }}</bit-label>
+         </bit-form-control>
+-        @if (policyInEffect) {
+-          <p bitTypography="helper">{{ "generatorPolicyInEffect" | i18n }}</p>
+-        }
+       </bit-card>
+-    </div>
++    </details>
++    @if (policyInEffect) {
++      <p bitTypography="helper">{{ "generatorPolicyInEffect" | i18n }}</p>
++    }
+   </form>
+ </bit-section>
+diff --git a/libs/tools/generator/components/src/password-settings.component.ts b/libs/tools/generator/components/src/password-settings.component.ts
+index 025c4499f056474b706148c1b285bf843ab201b4..bffe871afa2f4c32e610b4381433e0b673e57bf3 100644
+--- a/libs/tools/generator/components/src/password-settings.component.ts
++++ b/libs/tools/generator/components/src/password-settings.component.ts
+@@ -177,7 +177,8 @@ export class PasswordSettingsComponent implements OnInit, OnChanges, OnDestroy {
+           constraints.length?.min?.toString(),
+           constraints.length?.max?.toString(),
+         );
+-        if (state.length <= (constraints.length?.recommendation ?? 0)) {
++        this.belowRecommendation = state.length < (constraints.length?.recommendation ?? 0);
++        if (this.belowRecommendation) {
+           boundariesHint += this.i18nService.t(
+             "passwordLengthRecommendationHint",
+             constraints.length?.recommendation?.toString(),
+@@ -311,6 +312,7 @@ export class PasswordSettingsComponent implements OnInit, OnChanges, OnDestroy {
+   /** display binding for enterprise policy notice */
+   protected policyInEffect: boolean = false;
+ 
++  protected belowRecommendation = false;
+   private lengthBoundariesHint = new ReplaySubject<string>(1);
+ 
+   /** display binding for min/max constraints of `length` */
+diff --git a/libs/tools/generator/components/src/username-generator.component.html b/libs/tools/generator/components/src/username-generator.component.html
+index f51178244241c8949c66a137db5815e6c51d4cb2..ad0908c552e9970de8574dc842e751aa013df787 100644
+--- a/libs/tools/generator/components/src/username-generator.component.html
++++ b/libs/tools/generator/components/src/username-generator.component.html
+@@ -1,6 +1,8 @@
++@let result = value$ | async;
++@let available = maybeAlgorithm$ | async;
+ <bit-card class="tw-flex tw-justify-between tw-mb-4">
+   <div class="tw-grow tw-flex tw-items-center">
+-    <bit-color-password class="tw-font-mono" [password]="value$ | async"></bit-color-password>
++    <bit-color-password class="tw-font-mono" [password]="result || '-'"></bit-color-password>
+   </div>
+   <div class="tw-flex tw-items-center tw-space-x-1">
+     <button
+@@ -9,7 +11,7 @@
+       buttonType="primaryGhost"
+       (click)="generate(USER_REQUEST)"
+       [label]="credentialTypeGenerateLabel$ | async"
+-      [disabled]="!(algorithm$ | async)"
++      [disabled]="!available"
+     >
+       {{ credentialTypeGenerateLabel$ | async }}
+     </button>
+@@ -19,9 +21,9 @@
+       buttonType="primaryGhost"
+       showToast
+       [label]="credentialTypeCopyLabel$ | async"
+-      [appCopyClick]="value$ | async"
++      [appCopyClick]="result"
+       [valueLabel]="credentialTypeLabel$ | async"
+-      [disabled]="!(algorithm$ | async)"
++      [disabled]="!available || !result"
+     >
+       {{ credentialTypeCopyLabel$ | async }}
+     </button>
+diff --git a/libs/tools/generator/components/src/username-generator.component.ts b/libs/tools/generator/components/src/username-generator.component.ts
+index faf9c4dde2c9fb7ea37ab83f0135efa573a77330..1ffb329a981cb2c3d79a1df341fd6b5b41060544 100644
+--- a/libs/tools/generator/components/src/username-generator.component.ts
++++ b/libs/tools/generator/components/src/username-generator.component.ts
+@@ -560,7 +560,7 @@ export class UsernameGeneratorComponent implements OnInit, OnChanges, OnDestroy
+ 
+   /** Emits the last generated value. */
+   protected readonly value$ = this.generatedCredential$.pipe(
+-    map((generated) => generated?.credential ?? "-"),
++    map((generated) => generated?.credential ?? ""),
+   );
+ 
+   /** Emits when a new credential is requested */
+diff --git a/libs/tools/send/send-ui/src/new-send-dropdown/new-send-dropdown.component.html b/libs/tools/send/send-ui/src/new-send-dropdown/new-send-dropdown.component.html
+index 15b2d84bd005507876fdfafd4832fbc757095234..17863aed872856879eaf13a467e708dd13eac04d 100644
+--- a/libs/tools/send/send-ui/src/new-send-dropdown/new-send-dropdown.component.html
++++ b/libs/tools/send/send-ui/src/new-send-dropdown/new-send-dropdown.component.html
+@@ -27,7 +27,7 @@
+         <app-premium-badge></app-premium-badge>
+       </div>
+       <span class="tw-sr-only">{{ "popOutNewWindow" | i18n }}</span>
+-      <bit-icon name="bwi-popout" class="tw-text-muted" slot="end" />
++      <bit-icon name="bwi-external-link" class="tw-text-muted" slot="end" />
+     </a>
+   </bit-menu>
+ }
 diff --git a/libs/tools/send/send-ui/src/send-table-v2/send-table-v2.component.html b/libs/tools/send/send-ui/src/send-table-v2/send-table-v2.component.html
 index fda120fda0b45b0e246677827ae67a6b5e105747..c2aaf8797ee7e56b500dc77d949bb5b02d31e1e8 100644
 --- a/libs/tools/send/send-ui/src/send-table-v2/send-table-v2.component.html

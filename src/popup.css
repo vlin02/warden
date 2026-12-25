@@ -46,7 +46,29 @@ html.browser_chrome:not(.body-full) {
   }
 }
 
+:root {
+  --color-brand-050: #f6f3ff;
+  --color-brand-100: #eee8ff;
+  --color-brand-200: #d7c7ff;
+  --color-brand-300: #ccb8ff;
+  --color-brand-400: #bba2ff;
+  --color-brand-500: #a17aff;
+  --color-brand-600: #8254f4;
+  --color-brand-700: #6637df;
+  --color-brand-700-rgb: 102, 55, 223;
+  --color-brand-800: #4f26b8;
+  --color-brand-800-rgb: 79, 38, 184;
+  --color-brand-900: #3a2188;
+  --color-brand-950: #291958;
+  --color-brand-950-rgb: 41, 25, 88;
+  --color-bw-blue: 102 55 223;
+}
+
 :root.theme_light {
+  --color-primary-100: 238 232 255;
+  --color-primary-300: 177 149 255;
+  --color-primary-600: 102 55 223;
+  --color-primary-700: 79 38 184;
   --color-secondary-100: 232 234 237;
   --color-secondary-300: 218 220 224;
   --color-secondary-500: 112 117 122;
@@ -72,6 +94,10 @@ html.browser_chrome:not(.body-full) {
 }
 
 :root.theme_dark {
+  --color-primary-100: 56 45 82;
+  --color-primary-300: 79 38 184;
+  --color-primary-600: 187 162 255;
+  --color-primary-700: 215 199 255;
   --color-secondary-100: 60 64 67;
   --color-secondary-300: 95 99 104;
   --color-secondary-500: 154 160 166;
@@ -98,7 +124,22 @@ html.browser_chrome:not(.body-full) {
 
 :root:is(.theme_light, .theme_dark) {
   --font-sans: system-ui, sans-serif;
+  --color-border-focus: var(--color-fg-brand);
+  --color-info-100: var(--color-primary-100);
+  --color-info-600: var(--color-primary-600);
+  --color-info-700: var(--color-primary-700);
   --color-hover-default: var(--color-bg-hover);
+
+  .warden-home {
+    display: block;
+    border-radius: 6px;
+    color: inherit;
+    text-decoration: none;
+    &:focus-visible {
+      outline: 2px solid var(--color-border-focus);
+      outline-offset: 3px;
+    }
+  }
 
   popup-header {
     --color-nav-bg-brand: var(--color-bg-primary);
@@ -498,7 +539,83 @@ html.browser_chrome:not(.body-full) {
     }
   }
 
-  tools-credential-generator {
+  app-view {
+    popup-footer footer {
+      border-color: var(--color-border-light);
+      > div,
+      > div > div {
+        flex-wrap: wrap;
+        gap: 0.5rem;
+      }
+    }
+    app-cipher-view {
+      section {
+        margin-bottom: 0.75rem;
+      }
+      bit-card {
+        padding: 0.625rem 0.875rem;
+      }
+      app-item-details-v2 bit-card {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        padding: 0 0.25rem;
+        > div {
+          grid-column: 1;
+        }
+        app-share-button {
+          grid-column: 2;
+          grid-row: 1 / 3;
+          button {
+            margin: 0;
+            padding: 0.375rem 0.75rem;
+            font-size: 0.8125rem;
+            color: var(--color-fg-body-subtle);
+            &:not(:hover, :focus-visible) {
+              border-color: transparent;
+              background: transparent;
+            }
+          }
+        }
+      }
+      .warden-location {
+        gap: 0.25rem 0.875rem;
+        color: var(--color-fg-body-subtle);
+        > span {
+          margin: 0;
+          min-width: 0;
+          overflow-wrap: anywhere;
+          font-size: 0.8125rem;
+        }
+      }
+      bit-form-field {
+        margin-bottom: 0.375rem;
+        &:last-of-type {
+          margin-bottom: 0;
+        }
+        label {
+          color: var(--color-fg-body-subtle);
+          font-size: 0.75rem;
+          line-height: 1.125rem;
+        }
+        [bitFieldContainer] {
+          min-height: 2rem;
+          margin-inline: -0.5rem;
+          padding-inline-start: 0.5rem;
+          width: calc(100% + 1rem);
+        }
+      }
+      :is(app-login-credentials-view, app-autofill-options-view, app-additional-options)
+        bit-section-header {
+        display: none;
+      }
+      app-item-history-v2 bit-card-content > div {
+        padding-block: 0.5rem;
+      }
+    }
+  }
+
+  :is(tools-credential-generator, tools-password-generator, tools-username-generator) {
     bit-toggle-group[role="radiogroup"],
     bit-toggle-group[role="radiogroup"]::after,
     bit-toggle label {
@@ -510,9 +627,151 @@ html.browser_chrome:not(.body-full) {
         transition-duration: 120ms;
       }
     }
+    display: block;
+    bit-toggle-group[role="radiogroup"] {
+      --color-fg-contrast: var(--color-fg-brand);
+      background: var(--color-bg-secondary);
+      border-color: transparent;
+      margin-bottom: 0.75rem;
+      &::after {
+        background: var(--color-bg-primary);
+        box-shadow: 0 1px 3px rgb(0 0 0 / 14%);
+      }
+      label::after {
+        display: none;
+      }
+    }
     bit-card:has(bit-color-password) {
       background: var(--color-bg-secondary);
-      border-radius: 1.125rem;
+      border-radius: 1rem;
+      gap: 0.5rem;
+      padding: 0.75rem;
+      padding-inline-start: 1rem;
+      margin-bottom: 0.875rem;
+      > div:first-child {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      > div:last-child {
+        flex-shrink: 0;
+      }
+      bit-color-password {
+        font-size: 1.0625rem;
+        [data-password-character] {
+          color: inherit;
+        }
+      }
+    }
+    bit-section {
+      section {
+        margin-bottom: 0.625rem;
+      }
+      bit-section-header {
+        display: none;
+      }
+      bit-card {
+        padding: 0 0.375rem;
+        background: transparent;
+      }
+      bit-form-field,
+      bit-form-control {
+        margin-bottom: 0.625rem;
+        min-width: 0;
+      }
+      :is(bit-hint, bit-error) {
+        font-size: 0.75rem;
+        line-height: 1.0625rem;
+      }
+    }
+
+    :is(tools-password-settings, tools-passphrase-settings) {
+      display: block;
+      margin-top: 0;
+      form > div:first-child {
+        margin-bottom: 0.25rem;
+        bit-card {
+          padding-inline: 0.75rem;
+        }
+      }
+      form:not(:has(details[open])) .warden-range {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+      bit-form-field:has(
+          input:is(
+            [formControlName="length"],
+            [formControlName="numWords"],
+            [formControlName="wordSeparator"]
+          )
+        )
+        > div {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 6rem;
+        align-items: center;
+        row-gap: 0.375rem;
+        :is(bit-hint, bit-error) {
+          grid-column: 1 / -1;
+        }
+      }
+    }
+    tools-password-settings {
+      bit-card > div:has(> bit-form-control) {
+        gap: 0.625rem 1rem;
+        margin-bottom: 0.875rem;
+      }
+      bit-card > div:has(+ div > bit-form-control) {
+        font-size: 0.875rem;
+        font-weight: 500;
+        margin-bottom: 0.5rem;
+      }
+    }
+  }
+
+  .warden-disclosure summary,
+  .warden-history {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    min-height: 2.875rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.75rem;
+    color: var(--color-fg-body);
+    font-size: 0.875rem;
+    font-weight: 500;
+    text-decoration: none;
+    cursor: pointer;
+    &:hover {
+      background: var(--color-bg-hover);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-border-focus);
+      outline-offset: -2px;
+    }
+  }
+
+  .warden-disclosure {
+    summary::after {
+      content: "";
+      width: 0.4375rem;
+      height: 0.4375rem;
+      margin-inline: 0.25rem;
+      border-right: 1.5px solid;
+      border-bottom: 1.5px solid;
+      transform: translateY(-2px) rotate(45deg);
+    }
+    &[open] summary::after {
+      transform: translateY(2px) rotate(225deg);
+    }
+    &[open] summary {
+      margin-bottom: 0.5rem;
+    }
+    &:not(:has(bit-error)) summary span,
+    &[open] summary span {
+      display: none;
     }
   }
 

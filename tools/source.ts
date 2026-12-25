@@ -25,10 +25,14 @@ function feature(file: string) {
   if (file.startsWith("libs/components/")) {
     return "controls";
   }
-  if (file.startsWith("libs/common/src/vault/")) {
+  if (file.startsWith("libs/common/src/vault/") || file.startsWith("libs/vault/src/cipher-view/")) {
     return "vault";
   }
-  if (file.startsWith("libs/tools/send/") || file.startsWith("libs/logging-angular/")) {
+  if (
+    file.startsWith("libs/tools/generator/components/") ||
+    file.startsWith("libs/tools/send/") ||
+    file.startsWith("libs/logging-angular/")
+  ) {
     return "popup";
   }
   assert(file.startsWith("apps/browser/src/"), `Review unexpected edit in ${file}`);
