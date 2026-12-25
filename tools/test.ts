@@ -4,8 +4,9 @@ import { prepare, tree } from "./source.ts";
 
 const suites = {
   "apps/browser":
-    "src/(autofill/|popup/|platform/popup/|vault/popup/|tools/popup/|auth/popup/|dirt/health/popup/)|runtime.background.spec|main.background.spec|browser-api.spec|browser-script-injector.service.spec",
-  "libs/components": "src/(dialog/|filter-menu/|table/v2/bit-table-toolbar.component.spec)",
+    "src/(platform/badge/|autofill/|popup/|platform/popup/|vault/popup/|tools/popup/|auth/popup/|dirt/health/popup/)|runtime.background.spec|main.background.spec|browser-api.spec|browser-script-injector.service.spec",
+  "libs/components":
+    "src/(toast/|async-actions/|dialog/|filter-menu/|table/v2/bit-table-toolbar.component.spec)",
   "libs/common": "(vault-settings|default-change-login-password).service.spec.ts",
   "libs/tools/send/send-ui": "send-table-v2.component.spec.ts",
 };

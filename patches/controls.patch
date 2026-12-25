@@ -1,3 +1,64 @@
+diff --git a/libs/components/src/async-actions/bit-action.directive.spec.ts b/libs/components/src/async-actions/bit-action.directive.spec.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..be8bf453db9ffba0169230912a54d0ea33e40f05
+--- /dev/null
++++ b/libs/components/src/async-actions/bit-action.directive.spec.ts
+@@ -0,0 +1,40 @@
++import { Component } from "@angular/core";
++import { TestBed } from "@angular/core/testing";
++import { By } from "@angular/platform-browser";
++import { Subject } from "rxjs";
++
++import { ButtonModule } from "../button";
++
++import { BitActionDirective } from "./bit-action.directive";
++
++@Component({
++  imports: [ButtonModule, BitActionDirective],
++  template: '<button bitButton [bitAction]="run">Run</button>',
++})
++class Host {
++  pending = new Subject<void>();
++  readonly run = () => this.pending;
++}
++
++describe("BitActionDirective", () => {
++  it("clears loading on completion without updating a destroyed button", () => {
++    const fixture = TestBed.createComponent(Host);
++    fixture.detectChanges();
++    const button = fixture.debugElement.query(By.directive(BitActionDirective));
++    const action = button.injector.get(BitActionDirective);
++    const warn = jest.spyOn(console, "warn");
++    try {
++      button.nativeElement.click();
++      expect(action.loading).toBe(true);
++      fixture.componentInstance.pending.complete();
++      expect(action.loading).toBe(false);
++      fixture.componentInstance.pending = new Subject<void>();
++      button.nativeElement.click();
++      expect(action.loading).toBe(true);
++      fixture.destroy();
++      expect(warn.mock.calls.flat().join(" ")).not.toContain("NG0953");
++    } finally {
++      warn.mockRestore();
++    }
++  });
++});
+diff --git a/libs/components/src/async-actions/bit-action.directive.ts b/libs/components/src/async-actions/bit-action.directive.ts
+index c89ba9325838fc82caf8eab6b8628e8994f930d5..0e30341f11b0a6afac44c59e274604c3dce04086 100644
+--- a/libs/components/src/async-actions/bit-action.directive.ts
++++ b/libs/components/src/async-actions/bit-action.directive.ts
+@@ -31,7 +31,9 @@ export class BitActionDirective {
+ 
+   set loading(value: boolean) {
+     this._loading$.next(value);
+-    this.buttonComponent.loading.set(value);
++    if (!this.destroyRef.destroyed) {
++      this.buttonComponent.loading.set(value);
++    }
+   }
+ 
+   disabled = false;
 diff --git a/libs/components/src/dialog/dialog-ref.ts b/libs/components/src/dialog/dialog-ref.ts
 index 294d5e84c190fa90251facf51f7033f875eeb355..9f9e6c1a71e8944b8f0438b0fbc8b0f2b385b248 100644
 --- a/libs/components/src/dialog/dialog-ref.ts
@@ -10,8 +71,46 @@ index 294d5e84c190fa90251facf51f7033f875eeb355..9f9e6c1a71e8944b8f0438b0fbc8b0f2
    | "positionStrategy"
    | "height"
    | "width"
+diff --git a/libs/components/src/dialog/dialog.service.spec.ts b/libs/components/src/dialog/dialog.service.spec.ts
+index 99c6cdd1ac42882fea1f41caa2dd6e9241403ffb..aa952e02e1d1b1d7cbc8aaed3f28bfde992a78ca 100644
+--- a/libs/components/src/dialog/dialog.service.spec.ts
++++ b/libs/components/src/dialog/dialog.service.spec.ts
+@@ -10,7 +10,7 @@ import { AuthService } from "@bitwarden/common/auth/abstractions/auth.service";
+ import { AuthenticationStatus } from "@bitwarden/common/auth/enums/authentication-status";
+ import { LogService } from "@bitwarden/logging";
+ 
+-import { DialogService } from "./dialog.service";
++import { DESKTOP_DIALOGS, DialogService } from "./dialog.service";
+ import { DrawerService } from "./drawer.service";
+ 
+ @Component({
+@@ -132,3 +132,24 @@ describe("DialogService", () => {
+     });
+   });
+ });
++
++it("restores desktop focus only after the dialog unhides the page", async () => {
++  TestBed.configureTestingModule({
++    providers: [DialogService, { provide: DESKTOP_DIALOGS, useValue: true }, provideRouter([])],
++  });
++  const root = document.body.appendChild(document.createElement("app-root"));
++  const trigger = root.appendChild(document.createElement("button"));
++  try {
++    trigger.focus();
++    const restored: (string | null)[] = [];
++    trigger.addEventListener("focus", () => restored.push(root.getAttribute("aria-hidden")));
++    const ref = TestBed.inject(DialogService).open(TestDrawerComponent);
++    TestBed.tick();
++    expect(root.getAttribute("aria-hidden")).toBe("true");
++    await ref.close();
++    expect(restored).toEqual([null]);
++    expect(document.activeElement).toBe(trigger);
++  } finally {
++    root.remove();
++  }
++});
 diff --git a/libs/components/src/dialog/dialog.service.ts b/libs/components/src/dialog/dialog.service.ts
-index 8f014ce0fc70df4737a4bf3157b4d5ee67e8847a..17cf39b32d20640de59a198ef71b939723dc9072 100644
+index 8f014ce0fc70df4737a4bf3157b4d5ee67e8847a..5069b7c7bfd75a82006c3e4291106ce1b24df4b2 100644
 --- a/libs/components/src/dialog/dialog.service.ts
 +++ b/libs/components/src/dialog/dialog.service.ts
 @@ -13,6 +13,7 @@ import { filter, firstValueFrom, map, switchMap, take } from "rxjs";
@@ -34,7 +133,7 @@ index 8f014ce0fc70df4737a4bf3157b4d5ee67e8847a..17cf39b32d20640de59a198ef71b9397
    private dialog = inject(CdkDialog);
    private drawerService = inject(DrawerService);
    private injector = inject(Injector);
-@@ -159,7 +163,9 @@ export class DialogService {
+@@ -159,16 +163,22 @@ export class DialogService {
      const _config = {
        backdropClass: this.backDropClasses,
        scrollStrategy: this.defaultScrollStrategy,
@@ -45,6 +144,69 @@ index 8f014ce0fc70df4737a4bf3157b4d5ee67e8847a..17cf39b32d20640de59a198ef71b9397
        closeOnNavigation: config?.closeOnNavigation,
        injector,
        ...otherConfig,
+     };
+ 
++    const trigger = document.activeElement;
++    if (this.desktop && config?.restoreFocus === undefined) {
++      _config.restoreFocus = false;
++    }
+     ref.cdkDialogRefBase = this.dialog.open<R, D, C>(componentOrTemplateRef, _config);
+ 
+     if (config?.restoreFocus === undefined) {
+-      this.setRestoreFocusEl<R, C>(ref);
++      this.setRestoreFocusEl(ref, trigger);
+     }
+ 
+     return ref;
+@@ -271,31 +281,27 @@ export class DialogService {
+    * longer exists. We want to capture the menu trigger as the active element, not the about-to-be-
+    * nonexistent menu item. If we wait a tick, we can let the menu finish that focus move.
+    */
+-  private setRestoreFocusEl<R = unknown, C = unknown>(ref: CdkDialogRef<R, C>) {
+-    /**
+-     * First, capture the current active el with no delay so that we can support normal use cases
+-     * where we are not doing manual focus management
+-     */
+-    const activeEl = document.activeElement;
+-
+-    const restoreFocusTimeout = setTimeout(() => {
+-      let restoreFocusEl = activeEl;
+-
+-      /**
+-       * If the original active element is no longer connected, it's because we purposely removed it
+-       * from the DOM and have moved focus. Select the new active element instead.
+-       */
+-      if (!restoreFocusEl?.isConnected) {
+-        restoreFocusEl = document.activeElement;
++  private setRestoreFocusEl<R, C>(ref: CdkDialogRef<R, C>, target: Element | null) {
++    const timer = setTimeout(() => {
++      if (!target?.isConnected) {
++        target = document.activeElement;
+       }
+-
+-      if (restoreFocusEl instanceof HTMLElement) {
+-        ref.cdkDialogRefBase.config.restoreFocus = restoreFocusEl;
++      if (!this.desktop && target instanceof HTMLElement) {
++        ref.cdkDialogRefBase.config.restoreFocus = target;
+       }
+-    }, 0);
++    });
+ 
+     ref.closed.pipe(take(1)).subscribe(() => {
+-      clearTimeout(restoreFocusTimeout);
++      clearTimeout(timer);
++      if (
++        this.desktop &&
++        document.activeElement === document.body &&
++        target instanceof HTMLElement &&
++        target.isConnected &&
++        !target.closest('[aria-hidden="true"], [inert]')
++      ) {
++        target.focus();
++      }
+     });
+   }
+ 
 diff --git a/libs/components/src/dialog/dialog/dialog.component.ts b/libs/components/src/dialog/dialog/dialog.component.ts
 index 55d72e5ac4581ff5dd1555522a4ae4dc5b75b2a4..119c74b8208c33476ad4f77e8511aeed36575e28 100644
 --- a/libs/components/src/dialog/dialog/dialog.component.ts
@@ -419,3 +581,67 @@ index 741ad6b2bcc97be2eee50f087d021b6f9899ea64..cf8e7385ab14337e7d27de68cc25fbd6
      );
      this.dialogRef.set(ref);
  
+diff --git a/libs/components/src/toast/toast.service.ts b/libs/components/src/toast/toast.service.ts
+index a2fc1da7ad3c24ba3573f3e61f668706420358e0..1edc6966dd54b30e03fb02187c657735805fe108 100644
+--- a/libs/components/src/toast/toast.service.ts
++++ b/libs/components/src/toast/toast.service.ts
+@@ -34,6 +34,10 @@ export class ToastService {
+           : calculateToastTimeout(options.message),
+     };
+ 
++    const { toastrConfig: config, toasts } = this.toastrService;
++    if (config.maxOpened === 1 && config.autoDismiss && toasts[0]) {
++      this.toastrService.remove(toasts[0].toastId);
++    }
+     this.toastrService.show(undefined, options.title, toastrConfig);
+   }
+ 
+diff --git a/libs/components/src/toast/toast.spec.ts b/libs/components/src/toast/toast.spec.ts
+index 92d8071dc5312080f6ff7a138e95c4c865250ed4..27958f8de2688094f3d944289e2b1f5eec6dbfe0 100644
+--- a/libs/components/src/toast/toast.spec.ts
++++ b/libs/components/src/toast/toast.spec.ts
+@@ -1,3 +1,13 @@
++import { fakeAsync, TestBed, tick } from "@angular/core/testing";
++import { provideNoopAnimations } from "@angular/platform-browser/animations";
++import { ToastrService } from "ngx-toastr";
++
++import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
++
++import { I18nMockService } from "../utils/i18n-mock.service";
++
++import { ToastModule } from "./toast.module";
++import { ToastService } from "./toast.service";
+ import { calculateToastTimeout } from "./utils";
+ 
+ describe("Toast default timer", () => {
+@@ -14,3 +24,30 @@ describe("Toast default timer", () => {
+     expect(calculateToastTimeout(["foo ".repeat(120), " \n foo ".repeat(120)])).toBe(7000);
+   });
+ });
++
++it("replaces rapid notifications without queueing stale confirmations", fakeAsync(() => {
++  TestBed.configureTestingModule({
++    imports: [ToastModule.forRoot({ maxOpened: 1, autoDismiss: true, progressBar: false })],
++    providers: [
++      provideNoopAnimations(),
++      {
++        provide: I18nService,
++        useValue: new I18nMockService({ close: "Close", error: "Error", success: "Success" }),
++      },
++    ],
++  });
++  const service = TestBed.inject(ToastService);
++  const manager = TestBed.inject(ToastrService);
++  service.showToast({ variant: "success", message: "Saved" });
++  service.showToast({ variant: "success", message: "Copied" });
++  service.showToast({ variant: "error", message: ["Could not save", "Try again"] });
++  tick();
++  TestBed.tick();
++  expect(manager.toasts).toHaveLength(1);
++  const toast = document.querySelector("bit-toast");
++  expect(toast?.querySelector('[role="alert"]')?.textContent).toContain("Try again");
++  expect(document.querySelectorAll("bit-toast")).toHaveLength(1);
++  toast?.querySelector("button")?.click();
++  tick(500);
++  expect(manager.toasts).toHaveLength(0);
++}));

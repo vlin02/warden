@@ -68,10 +68,22 @@ index c42df23f93015dc471f8ea4dac480b7064be9f86..c2f15b75c116f4a9719c30de0a03fcdf
     * Flag indicating that the current tab location is blocked
     */
 diff --git a/apps/browser/src/vault/popup/components/vault/item-more-options/item-more-options.component.html b/apps/browser/src/vault/popup/components/vault/item-more-options/item-more-options.component.html
-index afb75529b947571354a99cc1d12825137ff12dd1..2411d28e2b2b407197e63cbcf6ebd16c6537f3d9 100644
+index afb75529b947571354a99cc1d12825137ff12dd1..056cde4acbba47d437511dc3a1688a45b22cf965 100644
 --- a/apps/browser/src/vault/popup/components/vault/item-more-options/item-more-options.component.html
 +++ b/apps/browser/src/vault/popup/components/vault/item-more-options/item-more-options.component.html
-@@ -3,7 +3,7 @@
+@@ -1,9 +1,18 @@
+-<bit-item-action>
++<bit-item-action class="tw-flex tw-items-center">
++  @if (showViewOption() && !decryptionFailure) {
++    <button
++      type="button"
++      bitIconButton="bwi-angle-right"
++      size="small"
++      [label]="'viewItemTitle' | i18n: cipher.name"
++      (click)="onView()"
++    ></button>
++  }
+   <button
      type="button"
      bitIconButton="bwi-ellipsis-v"
      size="small"
@@ -80,30 +92,39 @@ index afb75529b947571354a99cc1d12825137ff12dd1..2411d28e2b2b407197e63cbcf6ebd16c
      [bitMenuTriggerFor]="moreOptions"
    ></button>
    <bit-menu #moreOptions>
-@@ -31,14 +31,19 @@
+@@ -13,11 +22,6 @@
+           {{ "autofillVerb" | i18n }}
+         </button>
+       }
+-      @if (showViewOption()) {
+-        <button type="button" bitMenuItem (click)="onView()">
+-          {{ "view" | i18n }}
+-        </button>
+-      }
+       @for (action of contributedActions; track action.id) {
+         @if (action.show?.(cipher) ?? true) {
+           <button
+@@ -31,14 +35,14 @@
            </button>
          }
-       }
--      <button type="button" bitMenuItem (click)="toggleFavorite()">
--        {{ favoriteText | i18n }}
--      </button>
-       @if (canEdit) {
-         <button type="button" bitMenuItem (click)="edit()">
-           {{ "edit" | i18n }}
-         </button>
        }
 +      @if (launchWebsite(); as launch) {
 +        <button type="button" bitMenuItem (click)="launch(cipher)">
 +          {{ "launchWebsite" | i18n }}
 +        </button>
 +      }
-+      <button type="button" bitMenuItem (click)="toggleFavorite()">
-+        {{ favoriteText | i18n }}
-+      </button>
+       <button type="button" bitMenuItem (click)="toggleFavorite()">
+         {{ favoriteText | i18n }}
+       </button>
+-      @if (canEdit) {
+-        <button type="button" bitMenuItem (click)="edit()">
+-          {{ "edit" | i18n }}
+-        </button>
+-      }
        @if (canEdit && canViewPassword) {
          @if ((canClone$ | async) && allows(RestrictedCipherAction.Clone)) {
            <a bitMenuItem (click)="clone()">
-@@ -56,6 +61,7 @@
+@@ -56,6 +60,7 @@
            {{ "shareViaLink" | i18n }}
          </a>
        }
@@ -112,10 +133,42 @@ index afb75529b947571354a99cc1d12825137ff12dd1..2411d28e2b2b407197e63cbcf6ebd16c
          <button type="button" bitMenuItem (click)="archive()">
            {{ "archiveVerb" | i18n }}
 diff --git a/apps/browser/src/vault/popup/components/vault/item-more-options/item-more-options.component.spec.ts b/apps/browser/src/vault/popup/components/vault/item-more-options/item-more-options.component.spec.ts
-index 407608c031c4e084d48caed0a276fdc12d374e63..c5b420bff135580c04775c0d013f65580b881369 100644
+index 407608c031c4e084d48caed0a276fdc12d374e63..0d53db7ed1631e8345993027c961a5334dfe72e1 100644
 --- a/apps/browser/src/vault/popup/components/vault/item-more-options/item-more-options.component.spec.ts
 +++ b/apps/browser/src/vault/popup/components/vault/item-more-options/item-more-options.component.spec.ts
-@@ -179,6 +179,16 @@ describe("ItemMoreOptionsComponent", () => {
+@@ -163,6 +163,31 @@ describe("ItemMoreOptionsComponent", () => {
+     component.cipher = baseCipher;
+   }
+ 
++  it("opens details from the row only after a successful reprompt", async () => {
++    const navigate = jest.spyOn(TestBed.inject(Router), "navigate");
++    fixture.detectChanges();
++    const details = () =>
++      fixture.nativeElement.querySelector('button[biticonbutton="bwi-angle-right"]');
++    expect(details()).toBeNull();
++    fixture.componentRef.setInput("showViewOption", true);
++    fixture.detectChanges();
++    passwordRepromptService.passwordRepromptCheck.mockResolvedValueOnce(false);
++    details().click();
++    await fixture.whenStable();
++    expect(navigate).not.toHaveBeenCalled();
++    passwordRepromptService.passwordRepromptCheck.mockResolvedValueOnce(true);
++    details().click();
++    await fixture.whenStable();
++    expect(navigate).toHaveBeenCalledWith(["/view-cipher"], {
++      queryParams: { cipherId: baseCipher.id, type: CipherType.Login },
++    });
++    passwordRepromptService.passwordRepromptCheck.mockResolvedValueOnce(true);
++    details().click();
++    component.cipher = { ...baseCipher, id: "other" };
++    await fixture.whenStable();
++    expect(navigate).toHaveBeenCalledTimes(1);
++  });
++
+   afterEach(() => {
+     jest.restoreAllMocks();
+   });
+@@ -179,6 +204,16 @@ describe("ItemMoreOptionsComponent", () => {
        jest.spyOn(component as any, "_domainMatched").mockResolvedValue(false);
      });
  
@@ -132,7 +185,7 @@ index 407608c031c4e084d48caed0a276fdc12d374e63..c5b420bff135580c04775c0d013f6558
      it("calls the passwordService to passwordRepromptCheck", async () => {
        autofillSvc.currentAutofillTab$.next({ url: "https://page.example.com" });
        mockConfirmDialogResult(AutofillConfirmationDialogResult.AutofilledOnly);
-@@ -219,6 +229,7 @@ describe("ItemMoreOptionsComponent", () => {
+@@ -219,6 +254,7 @@ describe("ItemMoreOptionsComponent", () => {
            expect.objectContaining({ id: "cipher-1" }),
            true,
            true,
@@ -140,7 +193,7 @@ index 407608c031c4e084d48caed0a276fdc12d374e63..c5b420bff135580c04775c0d013f6558
          );
        });
  
-@@ -266,6 +277,7 @@ describe("ItemMoreOptionsComponent", () => {
+@@ -266,6 +302,7 @@ describe("ItemMoreOptionsComponent", () => {
            expect.objectContaining({ id: "cipher-1" }),
            true,
            true,
@@ -148,7 +201,7 @@ index 407608c031c4e084d48caed0a276fdc12d374e63..c5b420bff135580c04775c0d013f6558
          );
          expect(autofillSvc.doAutofillAndSave).not.toHaveBeenCalled();
        });
-@@ -280,6 +292,7 @@ describe("ItemMoreOptionsComponent", () => {
+@@ -280,6 +317,7 @@ describe("ItemMoreOptionsComponent", () => {
            expect.objectContaining({ id: "cipher-1" }),
            false,
            true,
@@ -156,21 +209,56 @@ index 407608c031c4e084d48caed0a276fdc12d374e63..c5b420bff135580c04775c0d013f6558
          );
          expect(autofillSvc.doAutofillAndSave.mock.calls[0][1]).toBe(false);
          expect(autofillSvc.doAutofill).not.toHaveBeenCalled();
-@@ -640,7 +653,7 @@ describe("ItemMoreOptionsComponent", () => {
+@@ -574,14 +612,14 @@ describe("ItemMoreOptionsComponent", () => {
+       expect(menuItems()).toEqual(["favorite", "archiveVerb"]);
+     });
+ 
+-    it("offers Edit and Delete, but not Clone, on a revealed row", () => {
++    it("keeps Delete in the menu on a revealed row", () => {
+       const revealed = { ...baseCipher, partial: false } as CipherView;
+       revealed$.next(new Map([["cipher-1" as CipherId, revealed]]));
+       component.cipher = revealed;
+ 
+       const items = menuItems();
+ 
+-      expect(items).toContain("edit");
++      expect(items).not.toContain("edit");
+       expect(items).toContain("delete");
+       expect(items).not.toContain("clone");
+     });
+@@ -632,7 +670,7 @@ describe("ItemMoreOptionsComponent", () => {
+       overlayContainer?.ngOnDestroy();
+     });
+ 
+-    it("shows contributed actions after View and before Favorite, in order", async () => {
++    it("keeps details outside the menu and contributed actions before Favorite", async () => {
+       await provideActions([action("first"), action("second")]);
+       fixture.componentRef.setInput("showViewOption", true);
+ 
+@@ -640,7 +678,9 @@ describe("ItemMoreOptionsComponent", () => {
          item.textContent?.trim(),
        );
  
 -      expect(labels.slice(0, 4)).toEqual(["view", "first", "second", "favorite"]);
-+      expect(labels.slice(0, 5)).toEqual(["view", "first", "second", "edit", "favorite"]);
++      expect(labels.slice(0, 3)).toEqual(["first", "second", "favorite"]);
++      expect(labels).not.toContain("view");
++      expect(labels).not.toContain("edit");
      });
  
      it("hides an action whose show returns false for the row", async () => {
 diff --git a/apps/browser/src/vault/popup/components/vault/item-more-options/item-more-options.component.ts b/apps/browser/src/vault/popup/components/vault/item-more-options/item-more-options.component.ts
-index 2b8658468db940d9f0ff1fda92fb94c66a8c46ea..95d67962557bc2762fc668ba90591ce0e88afbbf 100644
+index 2b8658468db940d9f0ff1fda92fb94c66a8c46ea..96a04c9b21bd11d990486a0cc85501529822f982 100644
 --- a/apps/browser/src/vault/popup/components/vault/item-more-options/item-more-options.component.ts
 +++ b/apps/browser/src/vault/popup/components/vault/item-more-options/item-more-options.component.ts
-@@ -126,6 +126,8 @@ export class ItemMoreOptionsComponent {
+@@ -119,19 +119,15 @@ export class ItemMoreOptionsComponent {
     */
+   readonly showAutofill = input(false, { transform: booleanAttribute });
+ 
+-  /**
+-   * Flag to show the view menu option.
+-   * When true, the "View" option appears in the menu.
+-   * Used when the primary action is autofill (so users can view without autofilling).
+-   */
    readonly showViewOption = input(false, { transform: booleanAttribute });
  
 +  readonly launchWebsite = input<((cipher: CipherViewLike) => void) | null>(null);
@@ -178,7 +266,13 @@ index 2b8658468db940d9f0ff1fda92fb94c66a8c46ea..95d67962557bc2762fc668ba90591ce0
    protected autofillAllowed$ = this.vaultPopupAutofillService.autofillAllowed$;
  
    protected readonly RestrictedCipherAction = RestrictedCipherAction;
-@@ -274,22 +276,19 @@ export class ItemMoreOptionsComponent {
+   private readonly revealedCipherService = inject(RevealedCipherService);
+ 
+-  /** Actions another feature adds (`VAULT_ROW_ACTIONS`), shown after View. */
+   protected readonly contributedActions = uniqueContributedActions(
+     inject(VAULT_ROW_ACTIONS, { optional: true }) ?? [],
+     BUILT_IN_ACTION_IDS,
+@@ -274,22 +270,19 @@ export class ItemMoreOptionsComponent {
    }
  
    async doAutofill() {
@@ -206,7 +300,7 @@ index 2b8658468db940d9f0ff1fda92fb94c66a8c46ea..95d67962557bc2762fc668ba90591ce0
      if (!currentTab?.url) {
        await this.dialogService.openSimpleDialog({
          title: { key: "error" },
-@@ -299,8 +298,12 @@ export class ItemMoreOptionsComponent {
+@@ -299,8 +292,12 @@ export class ItemMoreOptionsComponent {
        return;
      }
  
@@ -221,7 +315,7 @@ index 2b8658468db940d9f0ff1fda92fb94c66a8c46ea..95d67962557bc2762fc668ba90591ce0
        return;
      }
  
-@@ -322,15 +325,15 @@ export class ItemMoreOptionsComponent {
+@@ -322,15 +319,15 @@ export class ItemMoreOptionsComponent {
        case AutofillConfirmationDialogResult.Canceled:
          return;
        case AutofillConfirmationDialogResult.AutofilledOnly:
@@ -240,7 +334,7 @@ index 2b8658468db940d9f0ff1fda92fb94c66a8c46ea..95d67962557bc2762fc668ba90591ce0
      const equivalentDomains = await firstValueFrom(
        this.domainSettingsService.getUrlEquivalentDomains(url),
      );
-@@ -338,7 +341,7 @@ export class ItemMoreOptionsComponent {
+@@ -338,16 +335,19 @@ export class ItemMoreOptionsComponent {
        this.domainSettingsService.resolvedDefaultUriMatchStrategy$,
      );
  
@@ -249,8 +343,40 @@ index 2b8658468db940d9f0ff1fda92fb94c66a8c46ea..95d67962557bc2762fc668ba90591ce0
    }
  
    async onView() {
+-    const repromptPassed = await this.passwordRepromptService.passwordRepromptCheck(this.cipher);
+-    if (!repromptPassed) {
++    const cipher = this.cipher;
++    if (
++      !(await this.passwordRepromptService.passwordRepromptCheck(cipher)) ||
++      cipher !== this.cipher
++    ) {
+       return;
+     }
+     await this.router.navigate(["/view-cipher"], {
+-      queryParams: { cipherId: this.cipher.id, type: CipherViewLikeUtils.getType(this.cipher) },
++      queryParams: { cipherId: cipher.id, type: CipherViewLikeUtils.getType(cipher) },
+     });
+   }
+ 
+@@ -420,16 +420,6 @@ export class ItemMoreOptionsComponent {
+     });
+   }
+ 
+-  protected async edit() {
+-    if (this.cipher.reprompt && !(await this.passwordRepromptService.showPasswordPrompt())) {
+-      return;
+-    }
+-
+-    await this.router.navigate(["/edit-cipher"], {
+-      queryParams: { cipherId: this.cipher.id, type: CipherViewLikeUtils.getType(this.cipher) },
+-    });
+-  }
+-
+   protected async delete() {
+     const repromptPassed = await this.passwordRepromptService.passwordRepromptCheck(this.cipher);
+     if (!repromptPassed) {
 diff --git a/apps/browser/src/vault/popup/components/vault/vault-list-items-container/vault-list-items-container.component.html b/apps/browser/src/vault/popup/components/vault/vault-list-items-container/vault-list-items-container.component.html
-index 78912b201f0f72efd91c1cbc251d8dff825bbf5c..801f11ba1efc13ca683d2fd699c70806d6e740c0 100644
+index 78912b201f0f72efd91c1cbc251d8dff825bbf5c..4f286c2d5f7bdb6f5c07d0877fdca9766a177003 100644
 --- a/apps/browser/src/vault/popup/components/vault/vault-list-items-container/vault-list-items-container.component.html
 +++ b/apps/browser/src/vault/popup/components/vault/vault-list-items-container/vault-list-items-container.component.html
 @@ -1,4 +1,4 @@
@@ -294,10 +420,12 @@ index 78912b201f0f72efd91c1cbc251d8dff825bbf5c..801f11ba1efc13ca683d2fd699c70806
  <ng-template #itemGroup>
    @for (group of cipherGroups(); track $index) {
      @if (group.subHeaderKey) {
-@@ -95,14 +81,21 @@
+@@ -94,15 +80,22 @@
+ 
      <bit-item-group>
        <cdk-virtual-scroll-viewport [itemSize]="itemHeight$ | async" bitScrollLayout>
-         <bit-item *cdkVirtualFor="let cipher of group.ciphers" class="tw-group/vault-item">
+-        <bit-item *cdkVirtualFor="let cipher of group.ciphers" class="tw-group/vault-item">
++        <bit-item *cdkVirtualFor="let cipher of group.ciphers">
 +          @let actions = rowActions(cipher, canFill());
            <button
              bit-item-content
@@ -320,18 +448,7 @@ index 78912b201f0f72efd91c1cbc251d8dff825bbf5c..801f11ba1efc13ca683d2fd699c70806
              "
              class="{{ itemHeightClass }}"
            >
-@@ -129,37 +122,28 @@
-               }
-             </div>
-             <span slot="secondary">{{ CipherViewLikeUtils.subtitle(cipher, i18nService) }}</span>
-+            @if (actions.primaryAutofill) {
-+              <span
-+                slot="end"
-+                aria-hidden="true"
-+                class="tw-opacity-0 tw-text-muted group-hover/vault-item:tw-opacity-100 group-focus-within/vault-item:tw-opacity-100"
-+                >{{ "fill" | i18n }}</span
-+              >
-+            }
+@@ -132,34 +125,17 @@
            </button>
  
            <ng-container slot="end">
@@ -657,7 +774,7 @@ index ae30f68ec2a2158452c59893682c32e8ec6969ca..0da886bb9f3b0f64d6620562be1d54b4
    async doAutofill(cipher: PopupCipherViewLike) {
      if (!CipherViewLikeUtils.isCipherListView(cipher)) {
 diff --git a/apps/browser/src/vault/popup/components/vault/vault-popup-list-table/vault-popup-list-table.component.html b/apps/browser/src/vault/popup/components/vault/vault-popup-list-table/vault-popup-list-table.component.html
-index f93c2e002eafbeb0853adf8184c56f03357e25d9..8ccff627a35fe7062b74eaef95c16cf0bb9cfa1a 100644
+index f93c2e002eafbeb0853adf8184c56f03357e25d9..1cf5e0bd88687b07a7f4dfa7b5aaa130ad741d98 100644
 --- a/apps/browser/src/vault/popup/components/vault/vault-popup-list-table/vault-popup-list-table.component.html
 +++ b/apps/browser/src/vault/popup/components/vault/vault-popup-list-table/vault-popup-list-table.component.html
 @@ -10,24 +10,18 @@
@@ -704,12 +821,10 @@ index f93c2e002eafbeb0853adf8184c56f03357e25d9..8ccff627a35fe7062b74eaef95c16cf0
        >
          <div class="tw-justify-start tw-w-7 tw-flex tw-shrink-0">
            <app-vault-icon [cipher]="row.cipher"></app-vault-icon>
-@@ -195,44 +189,33 @@
-             <app-vault-row-subtitle [cipher]="row.cipher"></app-vault-row-subtitle>
-           </span>
+@@ -197,42 +191,26 @@
          </div>
--      </button>
--      <div slot="end" class="tw-flex tw-items-center tw-shrink-0 tw-relative tw-z-10">
+       </button>
+       <div slot="end" class="tw-flex tw-items-center tw-shrink-0 tw-relative tw-z-10">
 -        @if (row.actions.showFillOnHover) {
 -          <button
 -            type="button"
@@ -717,9 +832,7 @@ index f93c2e002eafbeb0853adf8184c56f03357e25d9..8ccff627a35fe7062b74eaef95c16cf0
 -            class="tw-text-primary-600 tw-font-semibold tw-px-2 tw-bg-transparent tw-border-0 tw-opacity-0 group-hover/row:tw-opacity-100 group-focus-within/row:tw-opacity-100"
 -            bitTypography="body2"
 -          >
-+        @if (row.actions.primaryAutofill) {
-+          <span aria-hidden="true" bitHoverReveal class="tw-text-sm tw-text-muted tw-shrink-0">
-             {{ "fill" | i18n }}
+-            {{ "fill" | i18n }}
 -          </button>
 -        }
 -        @if (row.actions.showLaunch && CipherViewLikeUtils.canLaunch(row.cipher)) {
@@ -730,10 +843,7 @@ index f93c2e002eafbeb0853adf8184c56f03357e25d9..8ccff627a35fe7062b74eaef95c16cf0
 -            (click)="launchCipher(row.cipher)"
 -            [label]="'launchWebsiteForName' | i18n: row.cipher.name"
 -          ></button>
-+          </span>
-         }
-+      </button>
-+      <div slot="end" class="tw-flex tw-items-center tw-shrink-0 tw-relative tw-z-10">
+-        }
          @if (row.actions.showCopyActions) {
            <app-item-copy-actions [cipher]="row.cipher"></app-item-copy-actions>
          }
@@ -761,7 +871,7 @@ index f93c2e002eafbeb0853adf8184c56f03357e25d9..8ccff627a35fe7062b74eaef95c16cf0
    >
      <div class="tw-flex tw-gap-2 tw-items-center">
        {{ autofillSectionKey() | i18n }}
-@@ -259,12 +242,16 @@
+@@ -259,12 +237,16 @@
      {{ "favorites" | i18n }}
    </bit-row-group>
  
@@ -1036,19 +1146,18 @@ index 905a87c9b02aba9746dc86bbb6751e6a4d56b1da..ec427af76e4d2b59ac1f2dc3de8aa12f
        expect(viewCipher).toHaveBeenCalledWith(row.cipher);
        expect(doAutofill).not.toHaveBeenCalled();
 diff --git a/apps/browser/src/vault/popup/components/vault/vault-popup-list-table/vault-popup-list-table.component.ts b/apps/browser/src/vault/popup/components/vault/vault-popup-list-table/vault-popup-list-table.component.ts
-index 300f90f02256f129c4eae994479f3529459ce903..bbc5493592b2a8f47627ace3ae546366603ef2e5 100644
+index 300f90f02256f129c4eae994479f3529459ce903..bc4fbb749b5c7a697e285f5f8c1946f48d026aec 100644
 --- a/apps/browser/src/vault/popup/components/vault/vault-popup-list-table/vault-popup-list-table.component.ts
 +++ b/apps/browser/src/vault/popup/components/vault/vault-popup-list-table/vault-popup-list-table.component.ts
-@@ -46,7 +46,7 @@ import {
+@@ -46,7 +46,6 @@ import {
    BitTableV2Component,
    ButtonModule,
    ChipFilterOption,
 -  CollapseOnScrollDirective,
-+  HoverRevealDirective,
    CompactModeService,
    countOptions,
    defineTable,
-@@ -92,7 +92,6 @@ import {
+@@ -92,7 +91,6 @@ import {
    VaultTableRow,
  } from "../../../services/vault-popup-list-table.service";
  import { VaultPopupLoadingService } from "../../../services/vault-popup-loading.service";
@@ -1056,16 +1165,15 @@ index 300f90f02256f129c4eae994479f3529459ce903..bbc5493592b2a8f47627ace3ae546366
  import { VaultPopupSectionService } from "../../../services/vault-popup-section.service";
  import { VaultPopupTourService } from "../../../services/vault-popup-tour.service";
  import { collectionOptionsInScope, folderOptionsInScope } from "../../../utils/filter-options";
-@@ -156,7 +155,7 @@ function contributedFilter(filter: VaultItemFilter | null): VaultItemFilter | nu
+@@ -156,7 +154,6 @@ function contributedFilter(filter: VaultItemFilter | null): VaultItemFilter | nu
      BitTableToolbarComponent,
      VaultFiltersTourComponent,
      ScrollCollapseSourceDirective,
 -    CollapseOnScrollDirective,
-+    HoverRevealDirective,
      FilterMenuModule,
      IconButtonModule,
      IconComponent,
-@@ -188,9 +187,6 @@ export class VaultPopupListTableComponent {
+@@ -188,9 +185,6 @@ export class VaultPopupListTableComponent {
    private readonly vaultNavService = inject(VaultNavService);
    private readonly vaultTourService = inject(VaultPopupTourService);
  
@@ -1075,7 +1183,7 @@ index 300f90f02256f129c4eae994479f3529459ce903..bbc5493592b2a8f47627ace3ae546366
    /** Whether the page is narrowed to a single vault, which drops the organization chip. */
    protected readonly vaultSelected = computed(
      () => this.listTableService.vaultScope().type !== VaultScopeType.AllItems,
-@@ -258,7 +254,23 @@ export class VaultPopupListTableComponent {
+@@ -258,7 +252,23 @@ export class VaultPopupListTableComponent {
  
    protected readonly rows = computed(() => (this.showDeactivatedOrg() ? [] : this.allRows()));
  
@@ -1100,7 +1208,7 @@ index 300f90f02256f129c4eae994479f3529459ce903..bbc5493592b2a8f47627ace3ae546366
  
    /**
     * Row-level filter predicate passed to `bit-table-v2 [filter]`
-@@ -662,29 +674,11 @@ export class VaultPopupListTableComponent {
+@@ -662,29 +672,11 @@ export class VaultPopupListTableComponent {
    /** Whether the popup is rendered in the sidebar, where the autofill refresh control is offered. */
    protected readonly showRefresh = BrowserPopupUtils.inSidebar(this.window);
  
@@ -1130,7 +1238,7 @@ index 300f90f02256f129c4eae994479f3529459ce903..bbc5493592b2a8f47627ace3ae546366
    protected readonly favoritesOpenState = computed(
      () => this.vaultPopupSectionService.getOpenDisplayStateForSection("favorites")() ?? true,
    );
-@@ -709,6 +703,11 @@ export class VaultPopupListTableComponent {
+@@ -709,6 +701,11 @@ export class VaultPopupListTableComponent {
    protected readonly isFavorites = (row: VaultTableRow) => row._section === "favorites";
    protected readonly isAllItems = (row: VaultTableRow) => row._section === "allItems";
  
@@ -1142,7 +1250,7 @@ index 300f90f02256f129c4eae994479f3529459ce903..bbc5493592b2a8f47627ace3ae546366
    protected readonly isCard = (row: VaultTableRow) =>
      CipherViewLikeUtils.getType(row.cipher) === CipherType.Card;
    protected readonly isIdentity = (row: VaultTableRow) =>
-@@ -795,22 +794,17 @@ export class VaultPopupListTableComponent {
+@@ -795,22 +792,17 @@ export class VaultPopupListTableComponent {
      await this.router.navigate(["/import"]);
    }
  

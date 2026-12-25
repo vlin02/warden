@@ -174,11 +174,199 @@ index aa416e445bd7dd2c43bce0b43bd5b7347acb981c..99504936c8d91a6ff96b80975960964f
              await this.autofillSettingsService.setInlineMenuVisibility(
                AutofillOverlayVisibility.OnFieldFocus,
              );
+diff --git a/apps/browser/src/platform/badge/badge-browser-api.spec.ts b/apps/browser/src/platform/badge/badge-browser-api.spec.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..4d8ca98f956d6de01f6e6df3f4ecfe37d83dfdbe
+--- /dev/null
++++ b/apps/browser/src/platform/badge/badge-browser-api.spec.ts
+@@ -0,0 +1,68 @@
++import { mock } from "jest-mock-extended";
++import { NEVER } from "rxjs";
++
++import { LogService } from "@bitwarden/common/platform/abstractions/log.service";
++import { PlatformUtilsService } from "@bitwarden/common/platform/abstractions/platform-utils.service";
++
++import { BrowserApi } from "../browser/browser-api";
++
++import { DefaultBadgeBrowserApi } from "./badge-browser-api";
++import { BadgeService } from "./badge.service";
++import { DefaultBadgeState } from "./consts";
++
++describe("Chrome badge lifecycle", () => {
++  const icon = jest.fn();
++  const tab = { id: 1, url: "https://example.org/" } as chrome.tabs.Tab;
++
++  beforeEach(() => {
++    jest.useFakeTimers();
++    jest.spyOn(BrowserApi, "manifestVersion", "get").mockReturnValue(3);
++    jest.spyOn(BrowserApi, "getActiveTabs").mockResolvedValue([tab]);
++    jest.spyOn(BrowserApi, "getSidebarAction").mockReturnValue(null);
++    jest.spyOn(BrowserApi, "getBrowserAction").mockReturnValue({
++      setIcon: icon,
++      setBadgeText: jest.fn(),
++      setBadgeBackgroundColor: jest.fn(),
++    } as unknown as ReturnType<typeof BrowserApi.getBrowserAction>);
++  });
++
++  afterEach(() => {
++    jest.useRealTimers();
++    jest.restoreAllMocks();
++    jest.clearAllMocks();
++  });
++
++  it("retires removed background tabs and survives stale activation events", async () => {
++    const logger = mock<LogService>();
++    const api = new DefaultBadgeBrowserApi(mock<PlatformUtilsService>());
++    const service = new BadgeService(api, logger, 5);
++    service.setState("count", () => NEVER);
++    const subscription = service.startListening();
++    try {
++      await jest.advanceTimersByTimeAsync(10);
++      const listener = (event: { addListener: unknown }) =>
++        (event.addListener as jest.Mock).mock.calls.at(-1)[0];
++      listener(chrome.tabs.onUpdated)(2, { url: tab.url }, { ...tab, id: 2 });
++      listener(chrome.tabs.onRemoved)(2);
++      (chrome.tabs.get as jest.Mock).mockRejectedValueOnce(new Error("No tab with id: 3."));
++      listener(chrome.tabs.onActivated)({ tabId: 3 });
++      await jest.advanceTimersByTimeAsync(10);
++      service.clearState("count");
++      await jest.advanceTimersByTimeAsync(10);
++      expect(icon.mock.calls.map(([arg]) => arg.tabId)).toEqual([1, 1]);
++      expect(logger.error).not.toHaveBeenCalled();
++      expect(subscription.closed).toBe(false);
++    } finally {
++      subscription.unsubscribe();
++    }
++  });
++
++  it("ignores a tab disappearing during a write and propagates other errors", async () => {
++    const api = new DefaultBadgeBrowserApi(mock<PlatformUtilsService>());
++    icon.mockRejectedValueOnce(new Error("No tab with id: 2."));
++    await expect(api.setState(DefaultBadgeState, 2)).resolves.toBeUndefined();
++    expect(icon).toHaveBeenCalledWith({ path: DefaultBadgeState.icon, tabId: 2 });
++    icon.mockRejectedValueOnce(new Error("Bad icon"));
++    await expect(api.setState(DefaultBadgeState, 2)).rejects.toThrow("Bad icon");
++  });
++});
+diff --git a/apps/browser/src/platform/badge/badge-browser-api.ts b/apps/browser/src/platform/badge/badge-browser-api.ts
+index c9a0007a9ab7ecf31a2d8bd44b6df28fb312bb63..872094836c7526e3fef4ba9305a5ff12dd92c703 100644
+--- a/apps/browser/src/platform/badge/badge-browser-api.ts
++++ b/apps/browser/src/platform/badge/badge-browser-api.ts
+@@ -92,7 +92,7 @@ export class DefaultBadgeBrowserApi implements BadgeBrowserApi {
+     ),
+     merge(
+       this.onTabActivated$.pipe(
+-        switchMap(async (activeInfo) => await BrowserApi.getTab(activeInfo.tabId)),
++        switchMap(async (activeInfo) => await BrowserApi.getTabIfOpen(activeInfo.tabId)),
+         filter(
+           (tab): tab is chrome.tabs.Tab =>
+             !(tab == undefined || tab.id == undefined || tab.url == undefined),
+@@ -128,6 +128,9 @@ export class DefaultBadgeBrowserApi implements BadgeBrowserApi {
+   );
+ 
+   tabEvents$ = merge(
++    fromChromeEvent(chrome.tabs.onRemoved).pipe(
++      map(([tabId]) => ({ type: "deactivated", tabId }) satisfies TabEvent),
++    ),
+     this.createdOrUpdatedTabEvents$,
+     this.createdOrUpdatedTabEvents$.pipe(
+       concatMap(async () => {
+@@ -166,13 +169,22 @@ export class DefaultBadgeBrowserApi implements BadgeBrowserApi {
+   constructor(private platformUtilsService: PlatformUtilsService) {}
+ 
+   async setState(state: RawBadgeState, tabId?: number): Promise<void> {
+-    await Promise.all([
++    const writes = [
+       state.backgroundColor !== undefined ? this.setIcon(state.icon, tabId) : undefined,
+       this.setText(state.text, tabId),
+       state.backgroundColor !== undefined
+         ? this.setBackgroundColor(state.backgroundColor, tabId)
+         : undefined,
+-    ]);
++    ];
++    await Promise.all(
++      writes.map((write) =>
++        write?.catch((error) => {
++          if (tabId == null || !BrowserApi.isMissingTab(error)) {
++            throw error;
++          }
++        }),
++      ),
++    );
+   }
+ 
+   private setIcon(icon: IconPaths, tabId?: number) {
+@@ -188,7 +200,7 @@ export class DefaultBadgeBrowserApi implements BadgeBrowserApi {
+       return;
+     }
+ 
+-    if (this.useSyncApiCalls) {
++    if (BrowserApi.isManifestVersion(3) || this.useSyncApiCalls) {
+       await this.badgeAction.setIcon({ path, tabId });
+     } else {
+       await new Promise<void>((resolve) => this.badgeAction.setIcon({ path, tabId }, resolve));
+diff --git a/apps/browser/src/platform/browser/browser-api.spec.ts b/apps/browser/src/platform/browser/browser-api.spec.ts
+index 8302074c25b0b4adff22ab1661cdfb121d805561..5a9ab824e0f0bc51948f3883c3b59dd25587c5ad 100644
+--- a/apps/browser/src/platform/browser/browser-api.spec.ts
++++ b/apps/browser/src/platform/browser/browser-api.spec.ts
+@@ -383,6 +383,19 @@ describe("BrowserApi", () => {
+     });
+   });
+ 
++  it("allows closed tabs only for optional lookups and focus", async () => {
++    const missing = new Error("No tab with id: 7.");
++    jest.spyOn(BrowserApi, "manifestVersion", "get").mockReturnValue(3);
++    (chrome.tabs.get as jest.Mock).mockRejectedValueOnce(missing).mockRejectedValueOnce(missing);
++    await expect(BrowserApi.getTabIfOpen(7)).resolves.toBeNull();
++    await expect(BrowserApi.getTab(7)).rejects.toBe(missing);
++    chrome.tabs.update = jest.fn().mockRejectedValueOnce(missing);
++    await expect(BrowserApi.focusTab(7)).resolves.toBeUndefined();
++    const failure = new Error("Permission denied");
++    (chrome.tabs.get as jest.Mock).mockRejectedValueOnce(failure);
++    await expect(BrowserApi.getTabIfOpen(7)).rejects.toBe(failure);
++  });
++
+   describe("getBackgroundPage", () => {
+     it("returns a null value if the `getBackgroundPage` method is not available", () => {
+       chrome.extension.getBackgroundPage = undefined;
 diff --git a/apps/browser/src/platform/browser/browser-api.ts b/apps/browser/src/platform/browser/browser-api.ts
-index 7ee7adfb4e2f0a82db77e1beeec064320e49ebbf..503c114213c4baf7c3232d03d90c91928bf896fb 100644
+index 7ee7adfb4e2f0a82db77e1beeec064320e49ebbf..3f033f3c064af748a85fbf0371c45f0ec36c9568 100644
 --- a/apps/browser/src/platform/browser/browser-api.ts
 +++ b/apps/browser/src/platform/browser/browser-api.ts
-@@ -807,6 +807,16 @@ export class BrowserApi {
+@@ -268,6 +268,32 @@ export class BrowserApi {
+     );
+   }
+ 
++  static isMissingTab(error: unknown) {
++    return error instanceof Error && /^No tab with id: \d+\.?$/.test(error.message);
++  }
++
++  static async getTabIfOpen(tabId: number) {
++    try {
++      return await BrowserApi.getTab(tabId);
++    } catch (error) {
++      if (!BrowserApi.isMissingTab(error)) {
++        throw error;
++      }
++      return null;
++    }
++  }
++
++  static checkPortDisconnect(logger: LogService) {
++    const message = chrome.runtime.lastError?.message;
++    if (
++      message &&
++      message !==
++        "The page keeping the extension port is moved into back/forward cache, so the message channel is closed."
++    ) {
++      logger.warning(message);
++    }
++  }
++
+   static async getTabFromCurrentWindow(): Promise<chrome.tabs.Tab> | null {
+     return await BrowserApi.tabsQueryFirstCurrentWindowForSafari({
+       active: true,
+@@ -807,15 +833,29 @@ export class BrowserApi {
      return chrome.runtime.sendMessage(message);
    }
  
@@ -195,7 +383,23 @@ index 7ee7adfb4e2f0a82db77e1beeec064320e49ebbf..503c114213c4baf7c3232d03d90c9192
    static sendMessageWithResponse<TResponse>(subscriber: string, arg: any = {}) {
      const message = Object.assign({}, { command: subscriber }, arg);
      return new Promise<TResponse>((resolve) => chrome.runtime.sendMessage(message, resolve));
-@@ -1104,6 +1114,21 @@ export class BrowserApi {
+   }
+ 
+   static async focusTab(tabId: number) {
+-    // FIXME: Verify that this floating promise is intentional. If it is, add an explanatory comment and ensure there is proper error handling.
+-    // eslint-disable-next-line @typescript-eslint/no-floating-promises
+-    chrome.tabs.update(tabId, { active: true, highlighted: true });
++    try {
++      await chrome.tabs.update(tabId, { active: true, highlighted: true });
++    } catch (error) {
++      if (!BrowserApi.isMissingTab(error)) {
++        throw error;
++      }
++    }
+   }
+ 
+   static closePopup(win: Window) {
+@@ -1104,6 +1144,21 @@ export class BrowserApi {
      return await registerContentScriptsPolyfill(contentScriptOptions);
    }
  
@@ -203,8 +407,8 @@ index 7ee7adfb4e2f0a82db77e1beeec064320e49ebbf..503c114213c4baf7c3232d03d90c9192
 +    return (
 +      error instanceof Error &&
 +      (/^No frame with id \d+ in tab (?:with id )?\d+\.?$/.test(error.message) ||
-+        /^Frame with ID \d+ is showing error page\.?$/.test(error.message) ||
-+        /^No tab with id: \d+\.?$/.test(error.message) ||
++        /^Frame with ID \d+ (?:is showing error page|was removed)\.?$/.test(error.message) ||
++        BrowserApi.isMissingTab(error) ||
 +        error.message === "The tab was closed." ||
 +        error.message === "The frame was removed.")
 +    );
@@ -217,3 +421,96 @@ index 7ee7adfb4e2f0a82db77e1beeec064320e49ebbf..503c114213c4baf7c3232d03d90c9192
    /**
     * Handles registration of static content scripts within manifest v3.
     *
+diff --git a/apps/browser/src/platform/services/popup-router-cache-background.service.ts b/apps/browser/src/platform/services/popup-router-cache-background.service.ts
+index 37e9f7cd4a04daef56dbd1bea4d528f5402b5f4a..1e00ea0c564c450f18ce4303042fe589cd0edcb2 100644
+--- a/apps/browser/src/platform/services/popup-router-cache-background.service.ts
++++ b/apps/browser/src/platform/services/popup-router-cache-background.service.ts
+@@ -1,11 +1,8 @@
+-import { switchMap, filter, map, first, of } from "rxjs";
++import { switchMap } from "rxjs";
+ 
+ import { GlobalStateProvider } from "@bitwarden/common/platform/state";
+ 
+-import { BrowserApi } from "../browser/browser-api";
+-import { fromChromeEvent } from "../browser/from-chrome-event";
+-
+-import { POPUP_ROUTE_HISTORY_KEY } from "./popup-view-cache-background.service";
++import { POPUP_ROUTE_HISTORY_KEY, popupTabChanges } from "./popup-view-cache-background.service";
+ 
+ export class PopupRouterCacheBackgroundService {
+   private popupRouteHistoryState = this.globalStateProvider.get(POPUP_ROUTE_HISTORY_KEY);
+@@ -13,22 +10,8 @@ export class PopupRouterCacheBackgroundService {
+   constructor(private globalStateProvider: GlobalStateProvider) {}
+ 
+   init() {
+-    fromChromeEvent(chrome.tabs.onActivated)
++    popupTabChanges()
+       .pipe(
+-        switchMap((tabs) => BrowserApi.getTab(tabs[0].tabId)!),
+-        switchMap((tab) => {
+-          // FireFox sets the `url` to "about:blank" and won't populate the `url` until the `onUpdated` event
+-          if (tab.url !== "about:blank") {
+-            return of(tab);
+-          }
+-
+-          return fromChromeEvent(chrome.tabs.onUpdated).pipe(
+-            first(),
+-            switchMap(([tabId]) => BrowserApi.getTab(tabId)!),
+-          );
+-        }),
+-        map((tab) => tab.url || tab.pendingUrl),
+-        filter((url) => !url?.startsWith(chrome.runtime.getURL(""))),
+         switchMap(() =>
+           this.popupRouteHistoryState.update((state) => {
+             if (!state || state.length === 0) {
+diff --git a/apps/browser/src/platform/services/popup-view-cache-background.service.ts b/apps/browser/src/platform/services/popup-view-cache-background.service.ts
+index 576996fe53be81594811b23d477545ff4819b286..bd180a5545272113eb7d3907edbe4405f4e4c149 100644
+--- a/apps/browser/src/platform/services/popup-view-cache-background.service.ts
++++ b/apps/browser/src/platform/services/popup-view-cache-background.service.ts
+@@ -15,6 +15,22 @@ import {
+ import { BrowserApi } from "../browser/browser-api";
+ import { fromChromeEvent } from "../browser/from-chrome-event";
+ 
++export function popupTabChanges() {
++  return fromChromeEvent(chrome.tabs.onActivated).pipe(
++    switchMap(([{ tabId }]) => BrowserApi.getTabIfOpen(tabId)),
++    filter((tab) => tab != null),
++    switchMap((tab) =>
++      tab.url === "about:blank"
++        ? fromChromeEvent(chrome.tabs.onUpdated).pipe(
++            first(([tabId]) => tabId === tab.id),
++            map(([, , updated]) => updated),
++          )
++        : of(tab),
++    ),
++    filter((tab) => !(tab.url || tab.pendingUrl)?.startsWith(chrome.runtime.getURL(""))),
++  );
++}
++
+ const popupClosedPortName = "new_popup";
+ 
+ export type ViewCacheOptions = {
+@@ -156,22 +172,8 @@ export class PopupViewCacheBackgroundService {
+       .subscribe();
+ 
+     // On tab changed, excluding extension tabs
+-    fromChromeEvent(chrome.tabs.onActivated)
++    popupTabChanges()
+       .pipe(
+-        switchMap((tabs) => BrowserApi.getTab(tabs[0].tabId)!),
+-        switchMap((tab) => {
+-          // FireFox sets the `url` to "about:blank" and won't populate the `url` until the `onUpdated` event
+-          if (tab.url !== "about:blank") {
+-            return of(tab);
+-          }
+-
+-          return fromChromeEvent(chrome.tabs.onUpdated).pipe(
+-            first(),
+-            switchMap(([tabId]) => BrowserApi.getTab(tabId)!),
+-          );
+-        }),
+-        map((tab) => tab.url || tab.pendingUrl),
+-        filter((url) => !url?.startsWith(chrome.runtime.getURL(""))),
+         switchMap(() =>
+           this.popupViewCacheState.update((state) => {
+             if (!state) {

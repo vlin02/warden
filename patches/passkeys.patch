@@ -257,7 +257,7 @@ index 1ec1cdfddecbd285feaf0d676a17928db4d128f1..a0758fe1743142caf10f6cdb2405a7b7
        portMock = createPortSpyMock(Fido2PortName.InjectedScript);
        triggerRuntimeOnConnectEvent(portMock);
 diff --git a/apps/browser/src/autofill/fido2/background/fido2.background.ts b/apps/browser/src/autofill/fido2/background/fido2.background.ts
-index 4466a062d7a98eb9702688d5e1a6221524edc702..a7af664d024738ce0cbc25f6959de5f305f49f57 100644
+index 4466a062d7a98eb9702688d5e1a6221524edc702..a71af9d0d627f9c57610e726d8011838dc105e99 100644
 --- a/apps/browser/src/autofill/fido2/background/fido2.background.ts
 +++ b/apps/browser/src/autofill/fido2/background/fido2.background.ts
 @@ -1,5 +1,4 @@
@@ -521,7 +521,14 @@ index 4466a062d7a98eb9702688d5e1a6221524edc702..a7af664d024738ce0cbc25f6959de5f3
    }
  
    /**
-@@ -619,12 +582,4 @@ export class Fido2Background implements Fido2BackgroundInterface {
+@@ -613,18 +576,11 @@ export class Fido2Background implements Fido2BackgroundInterface {
+    * @param port - The port which is disconnecting
+    */
+   private handleInjectScriptPortOnDisconnect = (port: chrome.runtime.Port) => {
++    BrowserApi.checkPortDisconnect(this.logService);
+     if (port.name !== Fido2PortName.InjectedScript) {
+       return;
+     }
  
      this.fido2ContentScriptPortsSet.delete(port);
    };

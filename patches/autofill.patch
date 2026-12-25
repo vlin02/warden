@@ -36,6 +36,28 @@ index abeb40d7725f1e6ef731dc845aea2d99ca14d559..112d63cb0f5b68ffeafef893e9db9974
    unlockVault: ({ port }: PortConnectionParam) => void;
    fillAutofillInlineMenuCipher: ({ message, port }: PortOnMessageHandlerParams) => void;
    addNewVaultItem: ({ message, port }: PortOnMessageHandlerParams) => void;
+diff --git a/apps/browser/src/autofill/background/auto-submit-login.background.ts b/apps/browser/src/autofill/background/auto-submit-login.background.ts
+index 53e0ae310765093e74c52fe069bd1f2d313f62da..a69f315523e5e1f81bf532b892e68740bee05720 100644
+--- a/apps/browser/src/autofill/background/auto-submit-login.background.ts
++++ b/apps/browser/src/autofill/background/auto-submit-login.background.ts
+@@ -425,7 +425,7 @@ export class AutoSubmitLoginBackground implements AutoSubmitLoginBackgroundAbstr
+       return;
+     }
+ 
+-    const tab = await BrowserApi.getTab(details.tabId);
++    const tab = await BrowserApi.getTabIfOpen(details.tabId);
+     const tabUrl = tab?.url;
+     if (tabUrl && this.isValidAutoSubmitHost(tabUrl)) {
+       this.invalidateAutoSubmitHost(tabUrl, details.tabId);
+@@ -616,7 +616,7 @@ export class AutoSubmitLoginBackground implements AutoSubmitLoginBackgroundAbstr
+       return;
+     }
+ 
+-    const tab = await BrowserApi.getTab(activeInfo.tabId);
++    const tab = await BrowserApi.getTabIfOpen(activeInfo.tabId);
+     if (tab?.url && tab.id != null && tab.id >= 0) {
+       this.setMostRecentIdpHost(tab.url, tab.id);
+     }
 diff --git a/apps/browser/src/autofill/background/context-menus.background.spec.ts b/apps/browser/src/autofill/background/context-menus.background.spec.ts
 index 7f145da9243d685f0701339f8f93ed4039bf1945..be4a07843736a858fd767e11a6a9ee4f7cde9a56 100644
 --- a/apps/browser/src/autofill/background/context-menus.background.spec.ts
@@ -71,6 +93,37 @@ index c4109b5fd9e298891186a8664b2de7c9ac79f18a..f11def6f1497ff31239ba1212c2ba4a6
        }
      });
  
+diff --git a/apps/browser/src/autofill/background/overlay-notifications.background.ts b/apps/browser/src/autofill/background/overlay-notifications.background.ts
+index f22060f6f744aff649f529cbbee193528a48166b..2a4482db68ddedac7c27a306e654f8f48f6e0ef4 100644
+--- a/apps/browser/src/autofill/background/overlay-notifications.background.ts
++++ b/apps/browser/src/autofill/background/overlay-notifications.background.ts
+@@ -370,7 +370,7 @@ export class OverlayNotificationsBackground implements OverlayNotificationsBackg
+    * @param frameId - The frame where the form is located
+    */
+   private getFormFieldDataFromTab = async (tabId: number, frameId: number) => {
+-    const tab = await BrowserApi.getTab(tabId);
++    const tab = await BrowserApi.getTabIfOpen(tabId);
+     if (!tab) {
+       return;
+     }
+@@ -444,7 +444,7 @@ export class OverlayNotificationsBackground implements OverlayNotificationsBackg
+   ) => {
+     this.clearNotificationFallbackTimeout();
+ 
+-    const tab = await BrowserApi.getTab(tabId);
++    const tab = await BrowserApi.getTabIfOpen(tabId);
+     if (!tab) {
+       return;
+     }
+@@ -473,7 +473,7 @@ export class OverlayNotificationsBackground implements OverlayNotificationsBackg
+   ) => {
+     const handleWebNavigationOnCompleted = async () => {
+       chrome.webNavigation.onCompleted.removeListener(handleWebNavigationOnCompleted);
+-      const tab = await BrowserApi.getTab(tabId);
++      const tab = await BrowserApi.getTabIfOpen(tabId);
+       if (tab) {
+         await this.processNotifications(requestId, modifyLoginData, tab);
+       }
 diff --git a/apps/browser/src/autofill/background/overlay.background.spec.ts b/apps/browser/src/autofill/background/overlay.background.spec.ts
 index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..c21c0e6aa2f0339e8476de330ceeeaa949b88a5a 100644
 --- a/apps/browser/src/autofill/background/overlay.background.spec.ts
@@ -372,7 +425,7 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..c21c0e6aa2f0339e8476de330ceeeaa9
        });
  
 diff --git a/apps/browser/src/autofill/background/overlay.background.ts b/apps/browser/src/autofill/background/overlay.background.ts
-index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..dba0b9e8398cad2d62f0251b518ba5ca43552416 100644
+index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..fc16ccf9904f72151a5d9f06b2b4a123db7f153b 100644
 --- a/apps/browser/src/autofill/background/overlay.background.ts
 +++ b/apps/browser/src/autofill/background/overlay.background.ts
 @@ -179,9 +179,14 @@ export class OverlayBackground implements OverlayBackgroundInterface {
@@ -430,6 +483,15 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..dba0b9e8398cad2d62f0251b518ba5ca
        .subscribe();
  
      // Dump targeting rules' cached page details when fill assist becomes
+@@ -501,7 +517,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+       this.focusedFieldData.tabId !== undefined &&
+       currentTab?.id !== this.focusedFieldData.tabId
+     ) {
+-      const focusedFieldTab = await BrowserApi.getTab(this.focusedFieldData.tabId);
++      const focusedFieldTab = await BrowserApi.getTabIfOpen(this.focusedFieldData.tabId);
+       if (focusedFieldTab) {
+         this.closeInlineMenu({ tab: focusedFieldTab }, { forceCloseInlineMenu: true });
+       }
 @@ -649,7 +665,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
      if (this.shouldShowInlineMenuAccountCreation()) {
        inlineMenuCipherData = await this.buildInlineMenuAccountCreationCiphers(
@@ -456,6 +518,15 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..dba0b9e8398cad2d62f0251b518ba5ca
        return;
      }
  
+@@ -1600,7 +1617,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+ 
+     if (isInvalidResponseStatusCode(details.statusCode)) {
+       if (tabId !== null && tabId !== undefined) {
+-        const resolvedTab = await BrowserApi.getTab(tabId);
++        const resolvedTab = await BrowserApi.getTabIfOpen(tabId);
+         if (resolvedTab) {
+           this.closeInlineMenu({ tab: resolvedTab }, { forceCloseInlineMenu: true });
+         }
 @@ -1765,6 +1782,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
      this.inlineMenuListMessageConnectorPort?.disconnect();
      this.inlineMenuListMessageConnectorPort = null;
@@ -652,8 +723,11 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..dba0b9e8398cad2d62f0251b518ba5ca
        handler = this.inlineMenuListPortMessageHandlers[command];
      }
  
-@@ -3756,7 +3835,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -3754,9 +3833,10 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+    * @param port - The port that was disconnected
+    */
    private handlePortOnDisconnect = (port: chrome.runtime.Port) => {
++    BrowserApi.checkPortDisconnect(this.logService);
      const updateVisibilityDefaults = { isVisible: false, forceUpdate: true };
  
 -    if (port.name === AutofillOverlayPort.List) {
@@ -661,7 +735,7 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..dba0b9e8398cad2d62f0251b518ba5ca
        this.inlineMenuListPort = null;
        this.inlineMenuListMessageConnectorPort?.disconnect();
        this.inlineMenuListMessageConnectorPort = null;
-@@ -3766,7 +3845,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -3766,7 +3846,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
            port.sender,
          );
        }
@@ -2133,6 +2207,18 @@ index 24ee573b0a0c96cdadf4eefb4cfb6ceb8712ca44..aec43906d4146cf8fe5d8be8c641d559
    /** Non-null asserted. */
    autofillKeyboardHelperText!: string;
    accountSwitcherEnabled: boolean = false;
+diff --git a/apps/browser/src/autofill/services/autofill-lifecycle.service.ts b/apps/browser/src/autofill/services/autofill-lifecycle.service.ts
+index f2e6c0fc50e843dd97b2b0d0baa5dd6e0659ea65..cdd5fa0eeceef058555a0ae9a732b300b88fe092 100644
+--- a/apps/browser/src/autofill/services/autofill-lifecycle.service.ts
++++ b/apps/browser/src/autofill/services/autofill-lifecycle.service.ts
+@@ -390,6 +390,7 @@ export class DefaultAutofillLifecycleService implements AutofillLifecycleService
+    * from monitoring once the frame's last port is gone.
+    */
+   private handleInjectScriptPortOnDisconnect = (port: chrome.runtime.Port) => {
++    BrowserApi.checkPortDisconnect(this.logService);
+     if (port.name !== AutofillPort.InjectedScript) {
+       return;
+     }
 diff --git a/apps/browser/src/autofill/services/autofill-overlay-content.service.spec.ts b/apps/browser/src/autofill/services/autofill-overlay-content.service.spec.ts
 index 92cc09b64dac6bc145646ea964afc18c7a6dee6a..ba21c73c22f4083261386290980927df63dfc11e 100644
 --- a/apps/browser/src/autofill/services/autofill-overlay-content.service.spec.ts
@@ -2307,7 +2393,7 @@ index 4b3e03ac4b5774639284b0938ae67e5f2ba61780..89985ae5ac04d0b292e6d29573f64124
        currentScrollY = scrollY;
        currentScrollX = scrollX;
 diff --git a/apps/browser/src/autofill/services/autofill.service.spec.ts b/apps/browser/src/autofill/services/autofill.service.spec.ts
-index 756b8de4e81a06bb20748ae7947d75cd4fc389b9..c417b3606d6096019156a01b8a5abc238b4f857a 100644
+index 756b8de4e81a06bb20748ae7947d75cd4fc389b9..7ca53d84c457a7b5470937587c3a2d620f050793 100644
 --- a/apps/browser/src/autofill/services/autofill.service.spec.ts
 +++ b/apps/browser/src/autofill/services/autofill.service.spec.ts
 @@ -387,13 +387,37 @@ describe("AutofillService", () => {
@@ -2349,7 +2435,7 @@ index 756b8de4e81a06bb20748ae7947d75cd4fc389b9..c417b3606d6096019156a01b8a5abc23
      it("queries all browser tabs and injects the autofill scripts into them", async () => {
        jest.spyOn(autofillService, "injectAutofillScripts");
  
-@@ -493,6 +517,34 @@ describe("AutofillService", () => {
+@@ -493,6 +517,35 @@ describe("AutofillService", () => {
        jest.spyOn(autofillService, "getAutofillOnPageLoad").mockResolvedValue(true);
      });
  
@@ -2360,6 +2446,7 @@ index 756b8de4e81a06bb20748ae7947d75cd4fc389b9..c417b3606d6096019156a01b8a5abc23
 +    });
 +
 +    it.each([
++      "Frame with ID 0 was removed.",
 +      "Frame with ID 21 is showing error page",
 +      "No frame with id 59 in tab with id 1909639114",
 +      "No tab with id: 42.",
@@ -2384,7 +2471,7 @@ index 756b8de4e81a06bb20748ae7947d75cd4fc389b9..c417b3606d6096019156a01b8a5abc23
      it("accepts an extension message sender and injects the autofill scripts into the tab of the sender", async () => {
        enableChangedPasswordPromptMock$.next(false);
        enableAddedLoginPromptMock$.next(false);
-@@ -575,8 +627,16 @@ describe("AutofillService", () => {
+@@ -575,8 +628,16 @@ describe("AutofillService", () => {
        });
      });
  

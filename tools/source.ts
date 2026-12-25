@@ -28,7 +28,7 @@ function feature(file: string) {
   if (file.startsWith("libs/common/src/vault/")) {
     return "vault";
   }
-  if (file.startsWith("libs/tools/send/")) {
+  if (file.startsWith("libs/tools/send/") || file.startsWith("libs/logging-angular/")) {
     return "popup";
   }
   assert(file.startsWith("apps/browser/src/"), `Review unexpected edit in ${file}`);
@@ -41,7 +41,12 @@ function feature(file: string) {
   if (file.includes("/vault/")) {
     return "vault";
   }
-  if (file.includes("/background/") || file.includes("/platform/browser/")) {
+  if (
+    file.includes("/background/") ||
+    file.includes("/platform/browser/") ||
+    file.includes("/platform/badge/") ||
+    file.endsWith("-background.service.ts")
+  ) {
     return "background";
   }
   return "popup";

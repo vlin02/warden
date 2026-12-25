@@ -139,7 +139,7 @@ index 5f7a50230160b47179bf76ecf6de4f6f588ecc51..b773389e4de69d0e55a53af56f6c1260
              key: "yourVaultIsLockedV2",
            },
 diff --git a/apps/browser/src/popup/app.module.ts b/apps/browser/src/popup/app.module.ts
-index 7eada7f7a2e26779647a705315430eef775bd84b..0dacf3baf917a5d40b9ea8b279d87a4e54dff0e3 100644
+index 7eada7f7a2e26779647a705315430eef775bd84b..2afba0c262b24f14db462355230659489d2aa56b 100644
 --- a/apps/browser/src/popup/app.module.ts
 +++ b/apps/browser/src/popup/app.module.ts
 @@ -25,6 +25,10 @@ import {
@@ -153,7 +153,22 @@ index 7eada7f7a2e26779647a705315430eef775bd84b..0dacf3baf917a5d40b9ea8b279d87a4e
  } from "@bitwarden/components";
  import { KEEPER_SSO_TAB_MONITOR, LASTPASS_IMPORT_PAGE_FOCUS } from "@bitwarden/importer-ui";
  import { safeProvider } from "@bitwarden/ui-common";
-@@ -91,6 +95,10 @@ import "../platform/popup/locales";
+@@ -59,10 +63,11 @@ import "../platform/popup/locales";
+     AutofillComponent,
+     AccountSecurityComponent,
+     ToastModule.forRoot({
+-      maxOpened: 2,
++      maxOpened: 1,
+       autoDismiss: true,
+-      closeButton: true,
+-      positionClass: "toast-top-full-width",
++      progressBar: false,
++      easeTime: 120,
++      positionClass: "toast-bottom-full-width",
+     }),
+     BrowserAnimationsModule,
+     BrowserModule,
+@@ -91,6 +96,10 @@ import "../platform/popup/locales";
      ExtensionAnonLayoutWrapperComponent,
      CalloutModule,
      LinkModule,
@@ -476,10 +491,10 @@ index a8e8960046f4f5d2c95e70706dd267ed1c23a067..5db1eb0e69d02c6b28b637fe01479bcc
          <tools-new-send-dropdown></tools-new-send-dropdown>
        }
 diff --git a/apps/browser/src/tools/popup/settings/about-dialog/about-dialog.component.html b/apps/browser/src/tools/popup/settings/about-dialog/about-dialog.component.html
-index af68959fe5dc53066a68b19960f5d40ee317544e..2ff0f9295a095943456ffda60b6363df1911aa41 100644
+index af68959fe5dc53066a68b19960f5d40ee317544e..dd2158dbcb08ddc48d8d4f4c4d67df9aed67b615 100644
 --- a/apps/browser/src/tools/popup/settings/about-dialog/about-dialog.component.html
 +++ b/apps/browser/src/tools/popup/settings/about-dialog/about-dialog.component.html
-@@ -1,9 +1,10 @@
+@@ -1,13 +1,14 @@
  <bit-simple-dialog>
    <div bitDialogIcon>
 -    <i class="bwi bwi-shield bwi-3x" aria-hidden="true"></i>
@@ -492,6 +507,11 @@ index af68959fe5dc53066a68b19960f5d40ee317544e..2ff0f9295a095943456ffda60b6363df
      <p>&copy; Bitwarden Inc. 2015-{{ year }}</p>
  
      <div #version>
+-      <p>{{ "version" | i18n }}: {{ version$ | async }}</p>
++      <p>Warden {{ "version" | i18n }}: {{ version$ | async }}</p>
+       <p>SDK: {{ sdkVersion$ | async }}</p>
+       <ng-container *ngIf="data$ | async as data">
+         <p *ngIf="data.isCloud">
 diff --git a/apps/browser/src/tools/popup/settings/about-page/about-page-v2.component.html b/apps/browser/src/tools/popup/settings/about-page/about-page-v2.component.html
 index b1c8bec7f7365d02dd61b63fd677425aa2556ff3..fbd6b3ce923f30237b53428b36fb704d20862986 100644
 --- a/apps/browser/src/tools/popup/settings/about-page/about-page-v2.component.html
@@ -571,6 +591,46 @@ index 74aae4ebd0aa437c5d220587661baed6a59ca6d7..9af824eba0ee2541a6a79bfc8f9b3098
 -    }
 -  }
  }
+diff --git a/libs/logging-angular/src/troubleshooting-dialog/troubleshooting-dialog.component.html b/libs/logging-angular/src/troubleshooting-dialog/troubleshooting-dialog.component.html
+index 4f781927ec9c4005afbbd330f5a52e44c8231866..9773140e2321a926d78dfa2739bd9fc2d1a31852 100644
+--- a/libs/logging-angular/src/troubleshooting-dialog/troubleshooting-dialog.component.html
++++ b/libs/logging-angular/src/troubleshooting-dialog/troubleshooting-dialog.component.html
+@@ -4,16 +4,15 @@
+     {{ "experiencingAnIssue" | i18n }}
+   </span>
+   <span bitDialogContent>
+-    {{ "downloadDiagnosticReportWith" | i18n }}
++    Warden saves diagnostics locally. Keep the report private. For security issues, use
+     <a
+       bitLink
+-      href="https://bitwarden.com/contact/"
++      href="https://github.com/vlin02/Warden/security/advisories/new"
+       target="_blank"
+       rel="noopener noreferrer"
+       endIcon="bwi-external-link"
+-    >
+-      {{ "bitwardenSupport" | i18n }}
+-    </a>
++      >private reporting</a
++    >.
+   </span>
+   <ng-container bitDialogFooter>
+     <button bitButton type="button" buttonType="primary" (click)="download()">
+diff --git a/libs/logging-angular/src/troubleshooting-dialog/troubleshooting-dialog.component.ts b/libs/logging-angular/src/troubleshooting-dialog/troubleshooting-dialog.component.ts
+index 7181130746da5a98cc68b73d337e98ac1a0f3e80..20bb2c449423fb60042cb6aec6676845a14d0c7d 100644
+--- a/libs/logging-angular/src/troubleshooting-dialog/troubleshooting-dialog.component.ts
++++ b/libs/logging-angular/src/troubleshooting-dialog/troubleshooting-dialog.component.ts
+@@ -27,7 +27,9 @@ export class TroubleshootingDialogComponent {
+ 
+   protected readonly download = async () => {
+     const events = await this.flightRecorder.read();
+-    this.fileDownloadService.download(buildFlightRecorderCsvExport(events));
++    const report = buildFlightRecorderCsvExport(events);
++    report.fileName = report.fileName.replace(/^Bitwarden-/, "Warden-");
++    this.fileDownloadService.download(report);
+     await this.dialogRef.close();
+   };
+ 
 diff --git a/libs/tools/send/send-ui/src/send-table-v2/send-table-v2.component.html b/libs/tools/send/send-ui/src/send-table-v2/send-table-v2.component.html
 index fda120fda0b45b0e246677827ae67a6b5e105747..c2aaf8797ee7e56b500dc77d949bb5b02d31e1e8 100644
 --- a/libs/tools/send/send-ui/src/send-table-v2/send-table-v2.component.html
