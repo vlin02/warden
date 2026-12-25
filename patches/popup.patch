@@ -821,7 +821,7 @@ index 74aae4ebd0aa437c5d220587661baed6a59ca6d7..9af824eba0ee2541a6a79bfc8f9b3098
 -  }
  }
 diff --git a/libs/logging-angular/src/troubleshooting-dialog/troubleshooting-dialog.component.html b/libs/logging-angular/src/troubleshooting-dialog/troubleshooting-dialog.component.html
-index 4f781927ec9c4005afbbd330f5a52e44c8231866..9773140e2321a926d78dfa2739bd9fc2d1a31852 100644
+index 4f781927ec9c4005afbbd330f5a52e44c8231866..05b2542b7f20a7f5783d643372badc5607054036 100644
 --- a/libs/logging-angular/src/troubleshooting-dialog/troubleshooting-dialog.component.html
 +++ b/libs/logging-angular/src/troubleshooting-dialog/troubleshooting-dialog.component.html
 @@ -4,16 +4,15 @@
@@ -833,7 +833,7 @@ index 4f781927ec9c4005afbbd330f5a52e44c8231866..9773140e2321a926d78dfa2739bd9fc2
      <a
        bitLink
 -      href="https://bitwarden.com/contact/"
-+      href="https://github.com/vlin02/Warden/security/advisories/new"
++      href="https://github.com/vlin02/warden/security/advisories/new"
        target="_blank"
        rel="noopener noreferrer"
        endIcon="bwi-external-link"
