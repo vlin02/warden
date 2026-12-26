@@ -2342,10 +2342,10 @@ index a23faa37473c5a84360f7cefc23cfc4efcd467fa..8b2828f0dbd0601497bbada6ca0a6a3f
        chrome.i18n.getMessage("bitwardenVault"),
      );
 diff --git a/apps/browser/src/autofill/overlay/inline-menu/pages/button/__snapshots__/autofill-inline-menu-button.spec.ts.snap b/apps/browser/src/autofill/overlay/inline-menu/pages/button/__snapshots__/autofill-inline-menu-button.spec.ts.snap
-index 936fd8b7a2db700aae600dc2526c54ab67e20bbe..47fcd2f2ab4e333720e6d7997dbdf597cfea7397 100644
+index 936fd8b7a2db700aae600dc2526c54ab67e20bbe..860ac10af4747cbea536fd15b32aea15d5038a90 100644
 --- a/apps/browser/src/autofill/overlay/inline-menu/pages/button/__snapshots__/autofill-inline-menu-button.spec.ts.snap
 +++ b/apps/browser/src/autofill/overlay/inline-menu/pages/button/__snapshots__/autofill-inline-menu-button.spec.ts.snap
-@@ -10,46 +10,20 @@ exports[`AutofillInlineMenuButton initAutofillInlineMenuButton creates the butto
+@@ -10,46 +10,25 @@ exports[`AutofillInlineMenuButton initAutofillInlineMenuButton creates the butto
    <svg
      aria-hidden="true"
      class="inline-menu-button-svg-icon logo-locked-icon"
@@ -2394,17 +2394,22 @@ index 936fd8b7a2db700aae600dc2526c54ab67e20bbe..47fcd2f2ab4e333720e6d7997dbdf597
 -    </defs>
 +    <path
 +      d="M11 3h42a3 3 0 0 1 3 3v28c0 11.9-13.4 22-22.8 26.6a2.8 2.8 0 0 1-2.4 0C21.4 56 8 45.9 8 34V6a3 3 0 0 1 3-3Z"
++      fill="#c8b7f3"
++    />
++    <path
++      d="M14 9h36v25c0 8-10 16-18 20.8C24 50 14 42 14 34Z"
 +      fill="#6637df"
 +    />
 +    <path
 +      d="M21 25v-4a11 11 0 0 1 22 0v4q3 0 3 3v14q0 3-3 3H21q-3 0-3-3V28q0-3 3-3Zm6 0h10v-4a5 5 0 0 0-10 0Zm3 11v4h4v-4a4 4 0 1 0-4 0Z"
 +      fill="#fff"
 +      fill-rule="evenodd"
++      transform="translate(4.8 5.5) scale(.85)"
 +    />
    </svg>
  </button>
  `;
-@@ -64,19 +38,19 @@ exports[`AutofillInlineMenuButton initAutofillInlineMenuButton creates the butto
+@@ -64,19 +43,18 @@ exports[`AutofillInlineMenuButton initAutofillInlineMenuButton creates the butto
    <svg
      aria-hidden="true"
      class="inline-menu-button-svg-icon logo-icon"
@@ -2421,13 +2426,13 @@ index 936fd8b7a2db700aae600dc2526c54ab67e20bbe..47fcd2f2ab4e333720e6d7997dbdf597
 -      d="M12.66.175A.566.566 0 0 0 12.25 0H1.75a.559.559 0 0 0-.409.175.561.561 0 0 0-.175.41v7c.002.532.105 1.06.305 1.554.189.488.444.948.756 1.368.322.42.682.81 1.076 1.163.365.335.75.649 1.152.939.35.248.718.483 1.103.706.385.222.656.372.815.45.16.08.29.141.386.182A.53.53 0 0 0 7 14a.509.509 0 0 0 .238-.055c.098-.043.225-.104.387-.182.162-.079.438-.23.816-.45.378-.222.75-.459 1.102-.707.403-.29.788-.604 1.154-.939a8.435 8.435 0 0 0 1.076-1.163c.312-.42.567-.88.757-1.367a4.19 4.19 0 0 0 .304-1.555v-7a.55.55 0 0 0-.174-.407Z"
 -      fill="#175DDC"
 +      d="M11 3h42a3 3 0 0 1 3 3v28c0 11.9-13.4 22-22.8 26.6a2.8 2.8 0 0 1-2.4 0C21.4 56 8 45.9 8 34V6a3 3 0 0 1 3-3Z"
-+      fill="#6637df"
++      fill="#c8b7f3"
      />
      <path
 -      d="M7 12.365s4.306-2.18 4.306-4.717V1.5H7v10.865Z"
-+      d="M8 6l41.75 42.29C45.03 53.69 38.48 58.02 33.2 60.6a2.8 2.8 0 0 1-2.4 0C21.4 56 8 45.9 8 34Z"
-       fill="#fff"
-+      fill-opacity=".64"
+-      fill="#fff"
++      d="M14 9h36v25c0 3.2-1.5 6.5-4.5 10.1Z"
++      fill="#6637df"
      />
    </svg>
  </button>
