@@ -8,7 +8,7 @@ const suites = {
   "libs/vault": "src/cipher-view/",
   "libs/components":
     "src/(toast/|async-actions/|dialog/|filter-menu/|table/v2/bit-table-toolbar.component.spec)",
-  "libs/common": "(vault-settings|default-change-login-password).service.spec.ts",
+  "libs/common": "(vault-settings|default-change-login-password|cipher).service.spec.ts",
   "libs/tools/send/send-ui": "send-table-v2.component.spec.ts",
 };
 

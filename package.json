@@ -12,7 +12,7 @@
     "setup": "./setup",
     "save": "node tools/source.ts save",
     "archive": "git diff --quiet HEAD -- && git archive --format=zip --prefix=Warden/ --output=Warden-source.zip HEAD",
-    "upstream": "node tools/source.ts upstream",
+    "upstream": "node tools/update.ts",
     "format": "biome format --write .",
     "format:check": "biome format .",
     "lint": "biome lint .",

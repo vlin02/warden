@@ -6,9 +6,9 @@ import { resolve } from "node:path";
 import { assets } from "./assets.ts";
 
 const webpack = "apps/browser/webpack.base.js";
-const repo = "https://github.com/bitwarden/clients.git";
+export const repo = "https://github.com/bitwarden/clients.git";
 export const tag = "browser-v2026.11.2";
-const base = "61d70e5541e3db02d7a426dceede0a4a4f25c8d0";
+export const base = "61d70e5541e3db02d7a426dceede0a4a4f25c8d0";
 export const tree = "var/clients";
 export const git = (...args: string[]) =>
   execFileSync("git", ["-C", tree, ...args], { encoding: "utf8" });
@@ -103,7 +103,7 @@ function verifyBase() {
   assert.equal(git("rev-parse", "HEAD").trim(), base, "Unexpected upstream commit");
 }
 
-function setup() {
+export function setup() {
   if (!existsSync(tree)) {
     execFileSync("git", ["clone", "--depth=1", "--branch", tag, repo, tree], { stdio: "inherit" });
   }
@@ -165,46 +165,6 @@ function syncAssets() {
   }
 }
 
-function upstream() {
-  const latest = git(
-    "ls-remote",
-    "--refs",
-    "--tags",
-    "--sort=-v:refname",
-    repo,
-    "refs/tags/browser-v*",
-  )
-    .split("\n")
-    .map((line) => line.split("refs/tags/")[1])
-    .find((name) => /^browser-v\d+\.\d+\.\d+$/.test(name));
-  assert(latest, "No release tag found");
-  console.log("Pinned", tag, "Latest", latest);
-  if (latest === tag) {
-    return;
-  }
-  git("fetch", "--depth=1", repo, `refs/tags/${latest}`);
-  const touched = git(
-    "diff",
-    "--name-only",
-    "--no-renames",
-    base,
-    "FETCH_HEAD",
-    "--",
-    ...Object.keys(assets),
-  );
-  assert(!touched, `Review changed or newly occupied asset destinations:\n${touched}`);
-  const index = resolve("var/upstream.index");
-  const test = (...args: string[]) =>
-    execFileSync("git", args, {
-      cwd: tree,
-      env: { ...process.env, GIT_INDEX_FILE: index },
-      stdio: "inherit",
-    });
-  test("read-tree", "FETCH_HEAD");
-  test("apply", "--check", "--cached", ...patches().map((name) => resolve("patches", name)));
-  throw new Error("New release applies cleanly. Review assets and update the pin before building.");
-}
-
 if (import.meta.main) {
   switch (process.argv[2]) {
     case "setup":
@@ -226,11 +186,7 @@ if (import.meta.main) {
     case "check":
       prepare(true);
       break;
-    case "upstream":
-      verifyBase();
-      upstream();
-      break;
     default:
-      throw new Error("Use setup, check, save or upstream");
+      throw new Error("Use setup, check or save");
   }
 }

@@ -3,8 +3,6 @@ on:
   push:
   pull_request:
   workflow_dispatch:
-  schedule:
-    - cron: "17 9 * * 1"
 permissions:
   contents: read
 jobs:
@@ -20,5 +18,3 @@ jobs:
           node-version-file: .node-version
           package-manager-cache: false
       - run: ./setup
-      - if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: npm run upstream
