@@ -4,6 +4,9 @@ on:
     - cron: "17 9 * * *"
   workflow_dispatch:
     inputs:
+      version:
+        description: Warden version to release from main (e.g. v0.2.2). Leave blank for upstream updates.
+        type: string
       verify:
         description: Test without publishing, even when already current
         type: boolean
@@ -37,6 +40,7 @@ jobs:
       - id: detect
         env:
           GH_TOKEN: ${{ github.token }}
+          MANUAL_VERSION: ${{ inputs.version }}
         run: npm run upstream
       - id: replay
         if: steps.detect.outputs.changed == 'true'
@@ -54,9 +58,38 @@ jobs:
           path: update.patch
           if-no-files-found: error
 
-  build:
+  propose:
     needs: prepare
-    if: needs.prepare.outputs.changed == 'true' || needs.prepare.outputs.resume == 'true' || inputs.verify
+    if: needs.prepare.outputs.changed == 'true' && !inputs.verify
+    permissions:
+      contents: write
+      pull-requests: write
+      statuses: write
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.propose.outputs.sha }}
+      pr: ${{ steps.propose.outputs.pr }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.patch }}
+          merge-multiple: true
+          path: source
+      - id: propose
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BROWSER: ${{ needs.prepare.outputs.browser }}
+          UPSTREAM_SHA: ${{ needs.prepare.outputs.commit }}
+        run: bash tools/propose.sh
+
+  build:
+    needs: [prepare, propose]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' &&
+      ((needs.propose.result == 'success' && needs.propose.outputs.pr != '') || needs.prepare.outputs.resume == 'true' || inputs.verify || inputs.version != '')
     runs-on: ubuntu-latest
     timeout-minutes: 35
     outputs:
@@ -65,7 +98,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - if: needs.prepare.outputs.changed == 'true'
+          ref: ${{ needs.propose.outputs.sha || github.sha }}
+      - if: inputs.verify && needs.prepare.outputs.changed == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           artifact-ids: ${{ needs.prepare.outputs.patch }}
@@ -74,7 +108,7 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
-      - if: needs.prepare.outputs.changed == 'true'
+      - if: inputs.verify && needs.prepare.outputs.changed == 'true'
         run: git apply --index update.patch
       - run: ./setup
       - name: Check the packaged extension in Chromium
@@ -92,21 +126,18 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [prepare, build]
+    needs: [prepare, propose, build]
+    if: "!cancelled() && needs.build.result == 'success'"
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
+      pull-requests: read
+      statuses: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - if: needs.prepare.outputs.changed == 'true'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          artifact-ids: ${{ needs.prepare.outputs.patch }}
-          merge-multiple: true
-          path: source
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           artifact-ids: ${{ needs.build.outputs.bundle }}
@@ -117,24 +148,35 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BROWSER: ${{ needs.prepare.outputs.browser }}
           VERSION: ${{ needs.prepare.outputs.version }}
-          UPSTREAM_SHA: ${{ needs.prepare.outputs.commit }}
+          CANDIDATE: ${{ needs.propose.outputs.sha }}
+          PR: ${{ needs.propose.outputs.pr }}
+          MANUAL_VERSION: ${{ inputs.version }}
           VERIFY: ${{ inputs.verify || false }}
         run: bash tools/publish.sh
 
   notify:
-    needs: [prepare, build, release]
+    needs: [prepare, propose, build, release]
     if: failure() && !inputs.verify
     runs-on: ubuntu-latest
     permissions:
       issues: write
+      statuses: write
+      pull-requests: write
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           BROWSER: ${{ needs.prepare.outputs.browser }}
+          PR: ${{ needs.propose.outputs.pr }}
+          SHA: ${{ needs.propose.outputs.sha }}
           PREPARE: ${{ needs.prepare.result }}
           BUILD: ${{ needs.build.result }}
         run: |
+          if [[ -n "$PR" && "$(gh pr view "$PR" --json state --jq .state)" == OPEN ]]; then
+            gh api "repos/$GH_REPO/statuses/$SHA" -f context="Warden tests" -f state=failure -f target_url="$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
+            gh api "repos/$GH_REPO/issues/$PR/assignees" -f "assignees[]=$GITHUB_REPOSITORY_OWNER"
+            exit 0
+          fi
           title="Bitwarden update blocked (${BROWSER:-release check})"
           issue=$(gh api "repos/$GH_REPO/issues?creator=github-actions%5Bbot%5D&state=open&per_page=100" --jq '.[].title')
           if grep -Fxq "$title" <<< "$issue"; then exit 0; fi

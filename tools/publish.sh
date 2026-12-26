@@ -12,42 +12,40 @@ done
 diff -u previous/scope.json bundle/scope.json
 [[ "$(jq -r .version bundle/manifest.json)" == "${BROWSER#browser-v}" ]]
 (cd bundle && sha256sum Warden-Chrome.zip > SHA256SUMS.txt)
-if [[ -n "$UPSTREAM_SHA" ]]; then
-  [[ "$UPSTREAM_SHA" =~ ^[0-9a-f]{40}$ ]]
-  git apply --index source/update.patch
-  grep -Fq "$UPSTREAM_SHA" NOTICE
-  grep -Fq "$BROWSER" NOTICE
-  git diff --cached --stat
-fi
 if [[ "$VERIFY" == true ]]; then exit 0; fi
 [[ "$VERIFY" == false && "$GITHUB_REF" == refs/heads/main ]]
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
 minimum=$(jq -er '.minimum_chrome_version | split(".")[0]' bundle/manifest.json)
 ref="refs/tags/$version"
-remote=$(git ls-remote origin "$ref")
+remote=$(git ls-remote origin "$ref" | cut -f1)
+main=$(git ls-remote origin refs/heads/main | cut -f1)
+sha=${CANDIDATE:-$GITHUB_SHA}
 if [[ -n "$remote" ]]; then
-  git fetch --depth=2 origin "$ref"
-  commit=$(git rev-parse FETCH_HEAD)
-  [[ "$commit" == "$(git ls-remote origin refs/heads/main | cut -f1)" ]]
-  [[ "$(git rev-parse "$commit^{tree}")" == "$(git write-tree)" ]]
-  if [[ -n "$UPSTREAM_SHA" ]]; then
-    [[ "$(git show -s --format=%P "$commit")" == "$GITHUB_SHA" ]]
-  else
-    [[ "$commit" == "$GITHUB_SHA" ]]
-  fi
+  [[ "$remote" == "$sha" && "$main" == "$sha" ]]
 else
-  [[ -n "$UPSTREAM_SHA" ]]
-  git config user.name 'github-actions[bot]'
-  git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-  git commit -m "Update Bitwarden to $BROWSER"
+  [[ "$main" == "$GITHUB_SHA" ]]
   gh auth setup-git
-  git push --atomic origin HEAD:refs/heads/main "HEAD:$ref"
+  if [[ -n "$CANDIDATE" ]]; then
+    git fetch --depth=2 origin "refs/heads/bitwarden/$BROWSER"
+    [[ "$(git rev-parse FETCH_HEAD)" == "$sha" ]]
+    [[ "$(git show -s --format=%P FETCH_HEAD)" == "$main" ]]
+    [[ "$(gh pr view "$PR" --json state,headRefOid,isDraft,baseRefName --jq 'select(.state == "OPEN" and (.isDraft | not) and .baseRefName == "main") | .headRefOid')" == "$sha" ]]
+    gh api "repos/$GITHUB_REPOSITORY/statuses/$sha" -f context="Warden tests" -f state=success -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+    git push --atomic origin "$sha:refs/heads/main" "$sha:$ref"
+  else
+    [[ "$MANUAL_VERSION" == "$version" ]]
+    git push origin "HEAD:$ref"
+  fi
+fi
+changes="- Warden now uses [Bitwarden ${BROWSER#browser-v}](https://github.com/bitwarden/clients/releases/tag/$BROWSER)."
+if [[ -n "$MANUAL_VERSION" ]]; then
+  changes="[View changes since $previous](https://github.com/$GITHUB_REPOSITORY/compare/$previous...$version)"
 fi
 gh release create "$version" bundle/Warden-Chrome.zip bundle/SHA256SUMS.txt \
   --verify-tag --latest --title "Warden $version" --notes-file - <<NOTES
 ### Changes
 
-- Warden now uses [Bitwarden ${BROWSER#browser-v}](https://github.com/bitwarden/clients/releases/tag/$BROWSER).
+$changes
 
 ### Install in Chrome $minimum+
 

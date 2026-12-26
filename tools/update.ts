@@ -49,6 +49,11 @@ function detect() {
     assert.match(previous, /^v\d+\.\d+\.\d+$/);
     const version = previous.replace(/\d+$/, (n) => String(Number(n) + 1));
     output("version", version);
+    if (process.env.MANUAL_VERSION) {
+      assert.equal(process.env.MANUAL_VERSION, version, "Expected the next Warden version");
+      output("browser", tag);
+      return;
+    }
     const pending = execFileSync("git", ["ls-remote", "origin", `refs/tags/${version}`], {
       encoding: "utf8",
     }).split("\t")[0];
