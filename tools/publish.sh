@@ -3,6 +3,7 @@ set -euo pipefail
 previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
 [[ "$previous" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
 version="${previous%.*}.$((${previous##*.} + 1))"
+[[ "$version" == "$VERSION" ]]
 gh release download "$previous" --pattern Warden-Chrome.zip --dir previous
 for dir in previous bundle; do
   unzip -p "$dir/Warden-Chrome.zip" manifest.json > "$dir/manifest.json"
@@ -19,15 +20,29 @@ if [[ -n "$UPSTREAM_SHA" ]]; then
   git diff --cached --stat
 fi
 if [[ "$VERIFY" == true ]]; then exit 0; fi
-[[ "$VERIFY" == false && -n "$UPSTREAM_SHA" && "$GITHUB_REF" == refs/heads/main ]]
+[[ "$VERIFY" == false && "$GITHUB_REF" == refs/heads/main ]]
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
-git config user.name 'github-actions[bot]'
-git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-git commit -m "Update Bitwarden to $BROWSER"
-git tag "$version"
-gh auth setup-git
-git push --atomic origin HEAD:refs/heads/main "refs/tags/$version"
-minimum=$(jq -r '.minimum_chrome_version | split(".")[0]' bundle/manifest.json)
+minimum=$(jq -er '.minimum_chrome_version | split(".")[0]' bundle/manifest.json)
+ref="refs/tags/$version"
+remote=$(git ls-remote origin "$ref")
+if [[ -n "$remote" ]]; then
+  git fetch --depth=2 origin "$ref"
+  commit=$(git rev-parse FETCH_HEAD)
+  [[ "$commit" == "$(git ls-remote origin refs/heads/main | cut -f1)" ]]
+  [[ "$(git rev-parse "$commit^{tree}")" == "$(git write-tree)" ]]
+  if [[ -n "$UPSTREAM_SHA" ]]; then
+    [[ "$(git show -s --format=%P "$commit")" == "$GITHUB_SHA" ]]
+  else
+    [[ "$commit" == "$GITHUB_SHA" ]]
+  fi
+else
+  [[ -n "$UPSTREAM_SHA" ]]
+  git config user.name 'github-actions[bot]'
+  git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+  git commit -m "Update Bitwarden to $BROWSER"
+  gh auth setup-git
+  git push --atomic origin HEAD:refs/heads/main "HEAD:$ref"
+fi
 gh release create "$version" bundle/Warden-Chrome.zip bundle/SHA256SUMS.txt \
   --verify-tag --latest --title "Warden $version" --notes-file - <<NOTES
 ### Changes

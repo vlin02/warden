@@ -21,6 +21,8 @@ jobs:
     outputs:
       browser: ${{ steps.detect.outputs.browser }}
       changed: ${{ steps.detect.outputs.changed }}
+      resume: ${{ steps.detect.outputs.resume }}
+      version: ${{ steps.detect.outputs.version }}
       commit: ${{ steps.replay.outputs.commit }}
       patch: ${{ steps.patch.outputs.artifact-id }}
     steps:
@@ -54,7 +56,7 @@ jobs:
 
   build:
     needs: prepare
-    if: needs.prepare.outputs.changed == 'true' || inputs.verify
+    if: needs.prepare.outputs.changed == 'true' || needs.prepare.outputs.resume == 'true' || inputs.verify
     runs-on: ubuntu-latest
     timeout-minutes: 35
     outputs:
@@ -114,6 +116,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BROWSER: ${{ needs.prepare.outputs.browser }}
+          VERSION: ${{ needs.prepare.outputs.version }}
           UPSTREAM_SHA: ${{ needs.prepare.outputs.commit }}
           VERIFY: ${{ inputs.verify || false }}
         run: bash tools/publish.sh

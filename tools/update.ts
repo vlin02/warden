@@ -39,6 +39,31 @@ function output(name: string, value: string) {
 }
 
 function detect() {
+  assert.equal(gitTag(tag), base, "Pinned Bitwarden tag has moved");
+  if (process.env.GITHUB_ACTIONS && process.env.GITHUB_REPOSITORY) {
+    const previous = execFileSync(
+      "gh",
+      ["api", `repos/${process.env.GITHUB_REPOSITORY}/releases/latest`, "--jq", ".tag_name"],
+      { encoding: "utf8" },
+    ).trim();
+    assert.match(previous, /^v\d+\.\d+\.\d+$/);
+    const version = previous.replace(/\d+$/, (n) => String(Number(n) + 1));
+    output("version", version);
+    const pending = execFileSync("git", ["ls-remote", "origin", `refs/tags/${version}`], {
+      encoding: "utf8",
+    }).split("\t")[0];
+    if (pending) {
+      assert.equal(pending, process.env.GITHUB_SHA, `Unexpected tag ${version}`);
+      const subject = execFileSync("git", ["log", "-1", "--format=%ae %s"], { encoding: "utf8" });
+      assert.equal(
+        subject.trim(),
+        `41898282+github-actions[bot]@users.noreply.github.com Update Bitwarden to ${tag}`,
+      );
+      output("browser", tag);
+      output("resume", "true");
+      return;
+    }
+  }
   const releases = execFileSync(
     "gh",
     [
@@ -51,8 +76,6 @@ function detect() {
   );
   const latest = latestBrowser(JSON.parse(releases));
   output("browser", latest);
-  const remote = gitTag(tag);
-  assert.equal(remote, base, "Pinned Bitwarden tag has moved");
   assert(compare(latest, tag) >= 0, "Published browser release is behind the Warden pin");
   output("changed", String(latest !== tag));
 }
@@ -82,25 +105,17 @@ function reconcile(next: string) {
     ...Object.keys(assets),
   );
   assert(!changed, `Review Warden asset destinations:\n${changed}`);
-  const snapshot = git(
-    "-c",
-    "user.name=Warden",
-    "-c",
-    "user.email=warden@example.invalid",
-    "commit-tree",
+  const merged = git(
+    "merge-tree",
+    "--write-tree",
+    "--name-only",
+    "--no-messages",
+    `--merge-base=${base}`,
+    sha,
     git("write-tree").trim(),
-    "-p",
-    base,
-    "-m",
-    "Replay Warden",
   ).trim();
   git("switch", "--detach", "--discard-changes", sha);
-  try {
-    git("cherry-pick", "--no-commit", snapshot);
-  } catch (error) {
-    console.error(git("diff", "--name-only", "--diff-filter=U"));
-    throw error;
-  }
+  git("read-tree", "--reset", "-u", merged);
   for (const file of ["tools/source.ts", "NOTICE"]) {
     const text = readFileSync(file, "utf8");
     assert(text.includes(tag) && text.includes(base));
