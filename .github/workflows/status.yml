@@ -1,0 +1,23 @@
+name: Warden test result
+on:
+  workflow_run:
+    workflows: [Warden]
+    types: [completed]
+permissions:
+  statuses: write
+jobs:
+  report:
+    if: >-
+      github.event.workflow_run.path == '.github/workflows/check.yml' &&
+      github.event.workflow_run.actor.login != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          RESULT: ${{ github.event.workflow_run.conclusion }}
+          URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          state=failure
+          if [[ "$RESULT" == success ]]; then state=success; fi
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f context="Warden tests" -f state="$state" -f target_url="$URL"
