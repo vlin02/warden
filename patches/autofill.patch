@@ -1,8 +1,42 @@
 diff --git a/apps/browser/src/autofill/background/abstractions/overlay.background.ts b/apps/browser/src/autofill/background/abstractions/overlay.background.ts
-index abeb40d7725f1e6ef731dc845aea2d99ca14d559..112d63cb0f5b68ffeafef893e9db9974b0e5fd68 100644
+index abeb40d7725f1e6ef731dc845aea2d99ca14d559..1f872fb1920ecac83853a2c53cf72f519b40c948 100644
 --- a/apps/browser/src/autofill/background/abstractions/overlay.background.ts
 +++ b/apps/browser/src/autofill/background/abstractions/overlay.background.ts
-@@ -176,6 +176,8 @@ export type OverlayPortCommand =
+@@ -46,6 +46,7 @@ export type FocusedFieldData = {
+   showPasskeys?: boolean;
+   focusedFieldForm?: string;
+   focusedFieldOpid?: string;
++  usernamePrefix?: string;
+ };
+ 
+ export type InlineMenuElementPosition = {
+@@ -125,6 +126,12 @@ export type CurrentAddNewItemData = OverlayAddNewItemMessage & {
+   sender: chrome.runtime.MessageSender;
+ };
+ 
++export type OpenInlineMenuMessage = {
++  isOpeningFullInlineMenu?: boolean;
++  usernamePrefix?: string;
++  focusedFieldOpid?: string;
++};
++
+ export type CloseInlineMenuMessage = {
+   forceCloseInlineMenu?: boolean;
+   overlayElement?: string;
+@@ -152,11 +159,11 @@ export type OverlayBackgroundExtensionMessage = {
+   subFrameData?: SubFrameOffsetData;
+   focusedFieldData?: FocusedFieldData;
+   allFieldsRect?: AutofillField[];
+-  isOpeningFullInlineMenu?: boolean;
+   styles?: Partial<CSSStyleDeclaration>;
+   iframeSrc?: string;
+   iframeTargetedFields?: { selector: string; fieldType: string; formCategory?: string }[];
+ } & OverlayAddNewItemMessage &
++  OpenInlineMenuMessage &
+   CloseInlineMenuMessage &
+   ToggleInlineMenuHiddenMessage &
+   UpdateInlineMenuVisibilityMessage;
+@@ -176,6 +183,8 @@ export type OverlayPortCommand =
  
  export type OverlayPortMessage = {
    command: OverlayPortCommand;
@@ -11,7 +45,7 @@ index abeb40d7725f1e6ef731dc845aea2d99ca14d559..112d63cb0f5b68ffeafef893e9db9974
    direction?: "up" | "down" | "left" | "right";
    inlineMenuCipherId?: string;
    addNewCipherType?: CipherType;
-@@ -198,6 +200,7 @@ export type InlineMenuCipherData = {
+@@ -198,6 +207,7 @@ export type InlineMenuCipherData = {
    login?: {
      totp?: string;
      totpField?: boolean;
@@ -19,7 +53,7 @@ index abeb40d7725f1e6ef731dc845aea2d99ca14d559..112d63cb0f5b68ffeafef893e9db9974
      totpCodeTimeInterval?: number;
      username?: string;
      passkey: {
-@@ -239,7 +242,7 @@ export type OverlayBackgroundExtensionMessageHandlers = {
+@@ -239,7 +249,7 @@ export type OverlayBackgroundExtensionMessageHandlers = {
    [key: string]: CallableFunction;
    autofillOverlayElementClosed: ({ message, sender }: BackgroundOnMessageHandlerParams) => void;
    autofillOverlayAddNewVaultItem: ({ message, sender }: BackgroundOnMessageHandlerParams) => void;
@@ -28,7 +62,7 @@ index abeb40d7725f1e6ef731dc845aea2d99ca14d559..112d63cb0f5b68ffeafef893e9db9974
    checkIsInlineMenuCiphersPopulated: ({ sender }: BackgroundSenderParam) => void;
    updateFocusedFieldData: ({ message, sender }: BackgroundOnMessageHandlerParams) => void;
    updateIsFieldCurrentlyFocused: ({ message, sender }: BackgroundOnMessageHandlerParams) => void;
-@@ -298,6 +301,7 @@ export type InlineMenuListPortMessageHandlers = {
+@@ -298,6 +308,7 @@ export type InlineMenuListPortMessageHandlers = {
    [key: string]: CallableFunction;
    checkAutofillInlineMenuButtonFocused: ({ port }: PortConnectionParam) => void;
    autofillInlineMenuBlurred: ({ port }: PortConnectionParam) => void;
@@ -93,6 +127,282 @@ index c4109b5fd9e298891186a8664b2de7c9ac79f18a..f11def6f1497ff31239ba1212c2ba4a6
        }
      });
  
+diff --git a/apps/browser/src/autofill/background/notification.background.spec.ts b/apps/browser/src/autofill/background/notification.background.spec.ts
+index 5228b31fd954531a64f02bf4291937de27b3652d..e5ab3c154a4f8701ddd47a49af59f9b0a3d60a0f 100644
+--- a/apps/browser/src/autofill/background/notification.background.spec.ts
++++ b/apps/browser/src/autofill/background/notification.background.spec.ts
+@@ -2459,6 +2459,38 @@ describe("NotificationBackground", () => {
+           expect(createWithServerSpy).not.toHaveBeenCalled();
+         });
+ 
++        it("leaves a newer prompt alone when an earlier update finishes", async () => {
++          const tab = createChromeTabMock({ id: 1, url: "https://example.com" });
++          const original = mock<AddChangePasswordNotificationQueueMessage>({
++            type: NotificationType.ChangePassword,
++            tab,
++            domain: "example.com",
++            data: { newPassword: "changed" },
++          });
++          const replacement = mock<AddLoginQueueMessage>({ type: NotificationType.AddLogin, tab });
++          notificationBackground["notificationQueue"] = [original];
++          getDecryptedCipherByIdSpy.mockResolvedValueOnce(
++            mock<CipherView>({
++              id: "testId",
++              login: { username: "user" },
++              edit: true,
++              reprompt: CipherRepromptType.None,
++            }),
++          );
++          taskService.tasksEnabled$.mockImplementation(() => of(false));
++          updateWithServerSpy.mockImplementationOnce(async () => {
++            notificationBackground["notificationQueue"] = [replacement];
++          });
++          await notificationBackground["saveOrUpdateCredentials"](tab, "testId", false);
++          expect(updateWithServerSpy).toHaveBeenCalled();
++          expect(notificationBackground["notificationQueue"]).toEqual([replacement]);
++          expect(tabSendMessageDataSpy).not.toHaveBeenCalledWith(
++            tab,
++            "saveCipherAttemptCompleted",
++            expect.anything(),
++          );
++        });
++
+         it("updates the password if the notification message type is for ChangePassword", async () => {
+           const tab = createChromeTabMock({ id: 1, url: "https://example.com" });
+           const sender = mock<chrome.runtime.MessageSender>({ tab });
+@@ -2490,12 +2522,19 @@ describe("NotificationBackground", () => {
+           expect(createWithServerSpy).not.toHaveBeenCalled();
+           expect(updatePasswordSpy).toHaveBeenCalledWith(
+             cipherView,
+-            queueMessage.data.newPassword,
++            queueMessage,
+             message.edit,
+             sender.tab,
+             "testId",
+             false,
+           );
++          expect(notificationBackground["notificationQueue"]).toHaveLength(0);
++          await notificationBackground["doNotificationQueueCheck"](tab);
++          expect(tabSendMessageDataSpy).not.toHaveBeenCalledWith(
++            tab,
++            "openNotificationBar",
++            expect.anything(),
++          );
+           expect(updateWithServerSpy).toHaveBeenCalled();
+           expect(tabSendMessageDataSpy).toHaveBeenCalledWith(
+             sender.tab,
+@@ -2535,11 +2574,12 @@ describe("NotificationBackground", () => {
+           await flushPromises();
+ 
+           expect(editItemSpy).not.toHaveBeenCalled();
++          expect(notificationBackground["notificationQueue"]).toContain(queueMessage);
+           expect(autofillService.isPasswordRepromptRequired).toHaveBeenCalled();
+           expect(createWithServerSpy).not.toHaveBeenCalled();
+           expect(updatePasswordSpy).toHaveBeenCalledWith(
+             cipherView,
+-            queueMessage.data.newPassword,
++            queueMessage,
+             message.edit,
+             sender.tab,
+             "testId",
+@@ -2615,7 +2655,7 @@ describe("NotificationBackground", () => {
+           expect(createWithServerSpy).not.toHaveBeenCalled();
+           expect(updatePasswordSpy).toHaveBeenCalledWith(
+             cipherView,
+-            queueMessage.data.newPassword,
++            queueMessage,
+             message.edit,
+             sender.tab,
+             mockCipherId,
+@@ -2763,10 +2803,11 @@ describe("NotificationBackground", () => {
+           );
+           expect(updatePasswordSpy).toHaveBeenCalledWith(
+             cipherView,
+-            queueMessage.data.password,
++            queueMessage,
+             message.edit,
+             sender.tab,
+             "testId",
++            false,
+           );
+           expect(editItemSpy).not.toHaveBeenCalled();
+           expect(createWithServerSpy).not.toHaveBeenCalled();
+@@ -2797,7 +2838,7 @@ describe("NotificationBackground", () => {
+ 
+           expect(updatePasswordSpy).toHaveBeenCalledWith(
+             cipherView,
+-            queueMessage.data.newPassword,
++            queueMessage,
+             message.edit,
+             sender.tab,
+             "testId",
+@@ -2992,6 +3033,7 @@ describe("NotificationBackground", () => {
+           sendMockExtensionMessage(message, sender);
+           await flushPromises();
+ 
++          expect(notificationBackground["notificationQueue"]).toContain(queueMessage);
+           expect(updateWithServerSpy).toThrow(errorMessage);
+           expect(tabSendMessageDataSpy).toHaveBeenCalledWith(
+             sender.tab,
+diff --git a/apps/browser/src/autofill/background/notification.background.ts b/apps/browser/src/autofill/background/notification.background.ts
+index 309490f308ae5f952143228a9bc146b794cace6e..adc93a50f35b9aba6dbbfa6c17182c5fc30b8f55 100644
+--- a/apps/browser/src/autofill/background/notification.background.ts
++++ b/apps/browser/src/autofill/background/notification.background.ts
+@@ -479,6 +479,15 @@ export default class NotificationBackground {
+     setTimeout(() => this.cleanupNotificationQueue(), 30000); // check every 30 seconds
+   }
+ 
++  private removeQueuedMessage(message: NotificationQueueMessageItem) {
++    const index = this.notificationQueue.indexOf(message);
++    if (index < 0) {
++      return false;
++    }
++    this.notificationQueue.splice(index, 1);
++    return true;
++  }
++
+   private async doNotificationQueueCheck(tab: chrome.tabs.Tab): Promise<void> {
+     const queueMessage = this.notificationQueue.find(
+       (message) => message.tab.id === tab.id && this.queueMessageIsFromTabOrigin(message, tab),
+@@ -523,6 +532,9 @@ export default class NotificationBackground {
+         break;
+     }
+ 
++    if (!this.notificationQueue.includes(notificationQueueMessage)) {
++      return;
++    }
+     await BrowserApi.tabSendMessageData(tab, "openNotificationBar", {
+       type: notificationType,
+       typeData,
+@@ -1286,15 +1298,13 @@ export default class NotificationBackground {
+           activeUserId,
+         ))
+       ) {
+-        this.notificationQueue.splice(i, 1);
+-        await BrowserApi.tabSendMessageData(tab, "closeNotificationBar", { closedByUser: false });
++        if (this.removeQueuedMessage(queueMessage)) {
++          await BrowserApi.tabSendMessageData(tab, "closeNotificationBar", { closedByUser: false });
++        }
+         return;
+       }
+ 
+       if (queueMessage.type === NotificationType.ChangePassword) {
+-        const {
+-          data: { newPassword },
+-        } = queueMessage;
+         const cipherView = await this.getDecryptedCipherById(cipherId, activeUserId);
+         if (cipherView == null) {
+           continue;
+@@ -1302,7 +1312,7 @@ export default class NotificationBackground {
+ 
+         await this.updatePassword(
+           cipherView,
+-          newPassword,
++          queueMessage,
+           resolvedEdit,
+           tab,
+           activeUserId,
+@@ -1311,8 +1321,6 @@ export default class NotificationBackground {
+         return;
+       }
+ 
+-      this.notificationQueue.splice(i, 1);
+-
+       // If the vault was locked, check if a cipher needs updating instead of creating a new one
+       if (queueMessage.wasVaultLocked) {
+         const allCiphers = await this.fillCipherPolicy.ciphersForUrl(
+@@ -1327,15 +1335,27 @@ export default class NotificationBackground {
+         );
+ 
+         if (existingCipher != null) {
+-          const password = queueMessage.data.password;
+-          if (password == null) {
+-            continue;
++          if (
++            queueMessage.data.password == null ||
++            (skipReprompt && existingCipher.id !== cipherId)
++          ) {
++            return;
+           }
+-          await this.updatePassword(existingCipher, password, resolvedEdit, tab, activeUserId);
++          await this.updatePassword(
++            existingCipher,
++            queueMessage,
++            resolvedEdit,
++            tab,
++            activeUserId,
++            skipReprompt,
++          );
+           return;
+         }
+       }
+ 
++      if (!this.removeQueuedMessage(queueMessage)) {
++        return;
++      }
+       folderId =
+         folderId != null && (await this.folderExists(folderId, activeUserId))
+           ? folderId
+@@ -1369,20 +1389,25 @@ export default class NotificationBackground {
+    * edit the cipher.
+    *
+    * @param cipherView - The cipher to update
+-   * @param newPassword - The new password to update the cipher with
+    * @param edit - Identifies if the cipher should be edited or simply updated
+    * @param tab - The tab that the message was sent from
+    * @param userId - The active account user ID
+    */
+   private async updatePassword(
+     cipherView: CipherView,
+-    newPassword: string,
++    queueMessage: AddLoginQueueMessage | AddChangePasswordNotificationQueueMessage,
+     edit: boolean,
+     tab: chrome.tabs.Tab,
+     userId: UserId,
+     skipReprompt: boolean = false,
+   ) {
+-    cipherView.login.password = newPassword;
++    if (!this.notificationQueue.includes(queueMessage)) {
++      return;
++    }
++    cipherView.login.password =
++      queueMessage.type === NotificationType.ChangePassword
++        ? queueMessage.data.newPassword
++        : queueMessage.data.password;
+ 
+     if (edit) {
+       await this.editItem(cipherView, userId, tab);
+@@ -1420,12 +1445,13 @@ export default class NotificationBackground {
+ 
+       await this.cipherService.updateWithServer(cipherView, userId);
+ 
+-      await BrowserApi.tabSendMessageData(tab, "saveCipherAttemptCompleted", {
+-        itemName: cipherView?.name && String(cipherView?.name),
+-        cipherId: cipherView?.id && String(cipherView.id),
+-        task: taskData,
+-      });
+-
++      if (this.removeQueuedMessage(queueMessage)) {
++        await BrowserApi.tabSendMessageData(tab, "saveCipherAttemptCompleted", {
++          itemName: cipherView?.name && String(cipherView?.name),
++          cipherId: cipherView?.id && String(cipherView.id),
++          task: taskData,
++        });
++      }
+       // If the cipher had a security task, mark it as complete
+       if (cipherHasTask) {
+         // guard against multiple (redundant) security tasks per cipher
+@@ -1438,6 +1464,10 @@ export default class NotificationBackground {
+         );
+       }
+     } catch (error) {
++      if (!this.notificationQueue.includes(queueMessage)) {
++        this.logService.error(error);
++        return;
++      }
+       await BrowserApi.tabSendMessageData(tab, "saveCipherAttemptCompleted", {
+         error: error instanceof Error ? error.message : String(error),
+       });
 diff --git a/apps/browser/src/autofill/background/overlay-notifications.background.ts b/apps/browser/src/autofill/background/overlay-notifications.background.ts
 index f22060f6f744aff649f529cbbee193528a48166b..2a4482db68ddedac7c27a306e654f8f48f6e0ef4 100644
 --- a/apps/browser/src/autofill/background/overlay-notifications.background.ts
@@ -125,7 +435,7 @@ index f22060f6f744aff649f529cbbee193528a48166b..2a4482db68ddedac7c27a306e654f8f4
          await this.processNotifications(requestId, modifyLoginData, tab);
        }
 diff --git a/apps/browser/src/autofill/background/overlay.background.spec.ts b/apps/browser/src/autofill/background/overlay.background.spec.ts
-index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..c21c0e6aa2f0339e8476de330ceeeaa949b88a5a 100644
+index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..c808d7694218c0c75394b62d71b942594eb4c188 100644
 --- a/apps/browser/src/autofill/background/overlay.background.spec.ts
 +++ b/apps/browser/src/autofill/background/overlay.background.spec.ts
 @@ -676,6 +676,42 @@ describe("OverlayBackground", () => {
@@ -171,7 +481,15 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..c21c0e6aa2f0339e8476de330ceeeaa9
          describe("blocking a reposition of the overlay", () => {
            it("blocks repositioning when the focused field data is not set", async () => {
              overlayBackground["focusedFieldData"] = undefined;
-@@ -1237,6 +1273,7 @@ describe("OverlayBackground", () => {
+@@ -1222,7 +1258,6 @@ describe("OverlayBackground", () => {
+         command: "updateAutofillInlineMenuListCiphers",
+         showInlineMenuAccountCreation: false,
+         showPasskeysLabels: false,
+-        focusedFieldHasValue: false,
+         ciphers: [
+           {
+             accountCreationFieldType: undefined,
+@@ -1237,6 +1272,7 @@ describe("OverlayBackground", () => {
              login: {
                username: "username-1",
                passkey: null,
@@ -179,7 +497,23 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..c21c0e6aa2f0339e8476de330ceeeaa9
                totpField: false,
              },
              name: "name-1",
-@@ -1378,6 +1415,32 @@ describe("OverlayBackground", () => {
+@@ -1316,7 +1352,6 @@ describe("OverlayBackground", () => {
+         command: "updateAutofillInlineMenuListCiphers",
+         showInlineMenuAccountCreation: false,
+         showPasskeysLabels: false,
+-        focusedFieldHasValue: false,
+         ciphers: [
+           {
+             accountCreationFieldType: undefined,
+@@ -1354,7 +1389,6 @@ describe("OverlayBackground", () => {
+           command: "updateAutofillInlineMenuListCiphers",
+           showInlineMenuAccountCreation: true,
+           showPasskeysLabels: false,
+-          focusedFieldHasValue: false,
+           ciphers: [
+             {
+               accountCreationFieldType: "text",
+@@ -1378,6 +1412,32 @@ describe("OverlayBackground", () => {
          });
        });
  
@@ -212,7 +546,15 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..c21c0e6aa2f0339e8476de330ceeeaa9
        it("appends any found login ciphers to the list of identity ciphers", async () => {
          overlayBackground["focusedFieldData"] = createFocusedFieldDataMock({
            tabId: tab.id,
-@@ -1428,6 +1491,7 @@ describe("OverlayBackground", () => {
+@@ -1395,7 +1455,6 @@ describe("OverlayBackground", () => {
+           command: "updateAutofillInlineMenuListCiphers",
+           showInlineMenuAccountCreation: true,
+           showPasskeysLabels: false,
+-          focusedFieldHasValue: false,
+           ciphers: [
+             {
+               accountCreationFieldType: "text",
+@@ -1428,6 +1487,7 @@ describe("OverlayBackground", () => {
                login: {
                  username: loginCipher1.login.username,
                  passkey: null,
@@ -220,7 +562,23 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..c21c0e6aa2f0339e8476de330ceeeaa9
                  totpField: false,
                },
                name: loginCipher1.name,
-@@ -1553,6 +1617,7 @@ describe("OverlayBackground", () => {
+@@ -1467,7 +1527,6 @@ describe("OverlayBackground", () => {
+           command: "updateAutofillInlineMenuListCiphers",
+           showInlineMenuAccountCreation: true,
+           showPasskeysLabels: false,
+-          focusedFieldHasValue: false,
+           ciphers: [
+             {
+               accountCreationFieldType: "email",
+@@ -1507,7 +1566,6 @@ describe("OverlayBackground", () => {
+           command: "updateAutofillInlineMenuListCiphers",
+           showInlineMenuAccountCreation: true,
+           showPasskeysLabels: false,
+-          focusedFieldHasValue: false,
+           ciphers: [],
+         });
+       });
+@@ -1553,6 +1611,7 @@ describe("OverlayBackground", () => {
                  rpName: passkeyCipher.login.fido2Credentials[0].rpName,
                  userName: passkeyCipher.login.fido2Credentials[0].userName,
                },
@@ -228,7 +586,7 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..c21c0e6aa2f0339e8476de330ceeeaa9
                totpField: false,
              },
            },
-@@ -1572,6 +1637,7 @@ describe("OverlayBackground", () => {
+@@ -1572,6 +1631,7 @@ describe("OverlayBackground", () => {
              login: {
                username: passkeyCipher.login.username,
                passkey: null,
@@ -236,7 +594,7 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..c21c0e6aa2f0339e8476de330ceeeaa9
                totpField: false,
              },
            },
-@@ -1591,6 +1657,7 @@ describe("OverlayBackground", () => {
+@@ -1591,13 +1651,13 @@ describe("OverlayBackground", () => {
              login: {
                username: loginCipher1.login.username,
                passkey: null,
@@ -244,7 +602,14 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..c21c0e6aa2f0339e8476de330ceeeaa9
                totpField: false,
              },
            },
-@@ -1639,6 +1706,7 @@ describe("OverlayBackground", () => {
+         ],
+         showInlineMenuAccountCreation: false,
+         showPasskeysLabels: true,
+-        focusedFieldHasValue: false,
+       });
+     });
+ 
+@@ -1639,6 +1699,7 @@ describe("OverlayBackground", () => {
              login: {
                username: passkeyCipher.login.username,
                passkey: null,
@@ -252,7 +617,7 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..c21c0e6aa2f0339e8476de330ceeeaa9
                totpField: false,
              },
            },
-@@ -1658,6 +1726,7 @@ describe("OverlayBackground", () => {
+@@ -1658,13 +1719,13 @@ describe("OverlayBackground", () => {
              login: {
                username: loginCipher1.login.username,
                passkey: null,
@@ -260,7 +625,14 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..c21c0e6aa2f0339e8476de330ceeeaa9
                totpField: false,
              },
            },
-@@ -1706,6 +1775,7 @@ describe("OverlayBackground", () => {
+         ],
+         showInlineMenuAccountCreation: false,
+         showPasskeysLabels: false,
+-        focusedFieldHasValue: false,
+       });
+     });
+ 
+@@ -1706,6 +1767,7 @@ describe("OverlayBackground", () => {
              login: {
                username: passkeyCipher.login.username,
                passkey: null,
@@ -268,7 +640,7 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..c21c0e6aa2f0339e8476de330ceeeaa9
                totpField: false,
              },
            },
-@@ -1725,6 +1795,7 @@ describe("OverlayBackground", () => {
+@@ -1725,13 +1787,13 @@ describe("OverlayBackground", () => {
              login: {
                username: loginCipher1.login.username,
                passkey: null,
@@ -276,7 +648,14 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..c21c0e6aa2f0339e8476de330ceeeaa9
                totpField: false,
              },
            },
-@@ -1771,6 +1842,7 @@ describe("OverlayBackground", () => {
+         ],
+         showInlineMenuAccountCreation: false,
+         showPasskeysLabels: false,
+-        focusedFieldHasValue: false,
+       });
+     });
+ 
+@@ -1771,6 +1833,7 @@ describe("OverlayBackground", () => {
                login: {
                  username: loginCipher1.login.username,
                  passkey: null,
@@ -284,7 +663,7 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..c21c0e6aa2f0339e8476de330ceeeaa9
                  totpField: false,
                },
              },
-@@ -1790,6 +1862,7 @@ describe("OverlayBackground", () => {
+@@ -1790,6 +1853,7 @@ describe("OverlayBackground", () => {
                login: {
                  username: loginCipher2.login.username,
                  passkey: null,
@@ -292,7 +671,108 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..c21c0e6aa2f0339e8476de330ceeeaa9
                  totpField: false,
                },
              },
-@@ -3123,6 +3196,22 @@ describe("OverlayBackground", () => {
+@@ -2342,8 +2406,6 @@ describe("OverlayBackground", () => {
+         expect(sendResponse).toHaveBeenCalledWith(false);
+       });
+ 
+-      it("returns false if the overlay login cipher are not populated", () => {});
+-
+       it("returns true if the overlay login ciphers are populated", async () => {
+         overlayBackground["inlineMenuCiphers"] = new Map([
+           [
+@@ -2423,7 +2485,6 @@ describe("OverlayBackground", () => {
+           ciphers: [],
+           showInlineMenuAccountCreation: true,
+           showPasskeysLabels: false,
+-          focusedFieldHasValue: false,
+         });
+       });
+ 
+@@ -2708,6 +2769,54 @@ describe("OverlayBackground", () => {
+         );
+       });
+ 
++      it("filters only the focused username, preserving row IDs through edits and explicit reopen", async () => {
++        const names = ["Bob", "Alice", "Cal", "albert"];
++        overlayBackground["inlineMenuCiphers"] = new Map(
++          names.map((username, i) => [
++            String(i),
++            mock<CipherView>({
++              type: CipherType.Login,
++              login: { username, password: "example", totp: "sample" },
++            }),
++          ]),
++        );
++        sender.frameId = 0;
++        overlayBackground["focusedFieldData"] = createFocusedFieldDataMock({
++          tabId: 1,
++          frameId: 0,
++          focusedFieldOpid: "user",
++          inlineMenuFillType: CipherType.Login,
++          usernamePrefix: "",
++        });
++        overlayBackground["isFieldCurrentlyFocused"] = true;
++        const ids = async () =>
++          (await overlayBackground["getInlineMenuCipherData"]()).map((row) => row.id);
++        for (const [usernamePrefix, expected] of [
++          ["AL", ["1", "3"]],
++          ["ali", ["1"]],
++          ["z", []],
++          ["", ["0", "1", "2", "3"]],
++          ["bob", ["0"]],
++        ] as const) {
++          await overlayBackground["openInlineMenu"](sender, {
++            focusedFieldOpid: "user",
++            usernamePrefix,
++          });
++          expect(await ids()).toEqual(expected);
++        }
++        await overlayBackground["openInlineMenu"](sender, {
++          focusedFieldOpid: "stale",
++          usernamePrefix: "AL",
++        });
++        expect(await ids()).toEqual(["0"]);
++        await overlayBackground["openInlineMenu"](sender, { isOpeningFullInlineMenu: true });
++        expect(await ids()).toEqual(["0", "1", "2", "3"]);
++        expect(totpService.getCode$).not.toHaveBeenCalled();
++        jest.spyOn(overlayBackground as any, "isTotpFieldForCurrentField").mockReturnValue(true);
++        await ids();
++        expect(totpService.getCode$).toHaveBeenCalledTimes(names.length);
++      });
++
+       it("updates the inline menu position of both button and list elements if the inline menu is being forced open", async () => {
+         sendMockExtensionMessage(
+           { command: "openAutofillInlineMenu", isOpeningFullInlineMenu: true },
+@@ -3065,11 +3174,26 @@ describe("OverlayBackground", () => {
+     });
+ 
+     describe("focusAutofillInlineMenuList message handler", () => {
+-      it("will send a `focusInlineMenuList` message to the overlay list port", async () => {
++      it("does not send cached suggestions to a locked menu", async () => {
+         await initOverlayElementPorts({ initList: true, initButton: false });
++        activeAccountStatusMock$.next(AuthenticationStatus.Locked);
++        jest.mocked(listPortSpy.postMessage).mockClear();
++        await overlayBackground["updateInlineMenuListCiphers"]();
++        expect(listPortSpy.postMessage).not.toHaveBeenCalledWith(
++          expect.objectContaining({ command: "updateAutofillInlineMenuListCiphers" }),
++        );
++      });
+ 
+-        sendMockExtensionMessage({ command: "focusAutofillInlineMenuList" });
++      it("waits for the first list measurement before focusing", async () => {
++        await initOverlayElementPorts({ initList: true, initButton: false });
+ 
++        overlayBackground["isFieldCurrentlyFocused"] = true;
++        sendMockExtensionMessage({ command: "focusAutofillInlineMenuList" });
++        overlayBackground["resetList"]();
++        expect(listPortSpy.postMessage).not.toHaveBeenCalledWith({
++          command: "focusAutofillInlineMenuList",
++        });
++        overlayBackground["updateInlineMenuListHeight"]({ styles: { height: "84px" } });
+         expect(listPortSpy.postMessage).toHaveBeenCalledWith({
+           command: "focusAutofillInlineMenuList",
+         });
+@@ -3123,6 +3247,22 @@ describe("OverlayBackground", () => {
          expect(overlayBackground["isInlineMenuListVisible"]).toBe(false);
        });
  
@@ -315,10 +795,48 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..c21c0e6aa2f0339e8476de330ceeeaa9
        it("updates the visibility status of the inline menu button", async () => {
          sendMockExtensionMessage({ command: "updateFocusedFieldData", focusedFieldData }, sender);
  
-@@ -3601,6 +3690,23 @@ describe("OverlayBackground", () => {
+@@ -3601,6 +3741,69 @@ describe("OverlayBackground", () => {
        });
      });
      describe("handles menu position when input is focused", () => {
++      it("fits narrow right-aligned fields without moving offscreen anchors", () => {
++        overlayBackground["focusedFieldData"] = createFocusedFieldDataMock({
++          focusedFieldRects: { width: 160, height: 40, top: 50, left: 216 },
++        });
++        expect(overlayBackground["getInlineMenuListPosition"](null, 600, 400)).toMatchObject({
++          left: "138px",
++          width: "260px",
++        });
++        expect(overlayBackground["getInlineMenuListPosition"](null, 600, 300)).toMatchObject({
++          left: "216px",
++          width: "160px",
++        });
++      });
++
++      it("keeps the initial border inside the viewport before measuring rows", () => {
++        overlayBackground["focusedFieldData"] = createFocusedFieldDataMock({
++          focusedFieldRects: { width: 340, height: 40, top: 417, left: 24 },
++        });
++        expect(overlayBackground["getInlineMenuListPosition"](null, 457, 500)).toMatchObject({
++          top: "415px",
++        });
++      });
++
++      it("fits a long menu in a short window and expands when space returns", () => {
++        overlayBackground["focusedFieldData"] = createFocusedFieldDataMock({
++          focusedFieldRects: { width: 320, height: 40, top: 230, left: 30 },
++        });
++        overlayBackground["getInlineMenuListPosition"](null, 500);
++        overlayBackground["updateInlineMenuListHeight"]({ styles: { height: "310px" } });
++        expect(overlayBackground["getInlineMenuListPosition"](null, 500)).toMatchObject({
++          top: "270px",
++          height: "228px",
++        });
++        expect(overlayBackground["getInlineMenuListPosition"](null, 800)).toMatchObject({
++          height: "310px",
++        });
++      });
++
 +      it("fits above the field when the footer overflows and returns below when shorter", () => {
 +        overlayBackground["focusedFieldData"] = createFocusedFieldDataMock({
 +          focusedFieldRects: { width: 320, height: 40, top: 680, left: 30 },
@@ -326,20 +844,37 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..c21c0e6aa2f0339e8476de330ceeeaa9
 +        overlayBackground["getInlineMenuListPosition"](null, 800);
 +        overlayBackground["updateInlineMenuListHeight"]({ styles: { height: "94px" } });
 +        expect(overlayBackground["inlineMenuPosition"].list?.top).toBe(584);
-+        expect(overlayBackground["getInlineMenuListPosition"](null, 800).top).toBe("584px");
-+        expect(overlayBackground["getInlineMenuListPosition"](null, 900).top).toBe("720px");
-+        expect(overlayBackground["getInlineMenuListPosition"](null, 800).top).toBe("584px");
++        expect(overlayBackground["getInlineMenuListPosition"](null, 800)).toMatchObject({
++          top: "584px",
++        });
++        expect(overlayBackground["getInlineMenuListPosition"](null, 900)).toMatchObject({
++          top: "720px",
++        });
++        expect(overlayBackground["getInlineMenuListPosition"](null, 800)).toMatchObject({
++          top: "584px",
++        });
 +        overlayBackground["updateInlineMenuListHeight"]({ styles: { height: "54px" } });
 +        expect(overlayBackground["inlineMenuPosition"].list?.top).toBe(720);
 +        overlayBackground["updateInlineMenuListHeight"]({ styles: { height: "94px" } });
 +        overlayBackground["storeOverlayPort"](createPortSpyMock(AutofillOverlayPort.List));
-+        expect(overlayBackground["getInlineMenuListPosition"](null, 800).top).toBe("720px");
++        expect(overlayBackground["getInlineMenuListPosition"](null, 800)).toMatchObject({
++          top: "720px",
++        });
 +      });
 +
        it("sets button and menu width and position when non-multi-input totp field is focused", async () => {
          const subframe = {
            top: 0,
-@@ -4346,6 +4452,28 @@ describe("OverlayBackground", () => {
+@@ -3622,7 +3825,7 @@ describe("OverlayBackground", () => {
+         const menuPosition = overlayBackground["getInlineMenuListPosition"](subframe);
+ 
+         expect(menuPosition).toEqual({
+-          width: "49px",
++          width: "260px",
+           top: "366px",
+           left: "1271px",
+         });
+@@ -4346,6 +4549,28 @@ describe("OverlayBackground", () => {
        });
      });
  
@@ -368,7 +903,7 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..c21c0e6aa2f0339e8476de330ceeeaa9
      describe("viewSelectedCipher message handler", () => {
        let openViewVaultItemPopoutSpy: jest.SpyInstance;
  
-@@ -4409,6 +4537,46 @@ describe("OverlayBackground", () => {
+@@ -4409,6 +4634,51 @@ describe("OverlayBackground", () => {
      });
  
      describe("updateAutofillInlineMenuListHeight message handler", () => {
@@ -383,7 +918,10 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..c21c0e6aa2f0339e8476de330ceeeaa9
 +        sendPortMessage(listMessageConnectorSpy, { command, emptyList: true, portKey });
 +        sendPortMessage(listMessageConnectorSpy, { command, styles: { height: "66px" }, portKey });
 +        expectVisibility("hidden");
++        overlayBackground["isInlineMenuListVisible"] = true;
++        expect(overlayBackground["checkIsInlineMenuListVisible"]()).toBe(false);
 +        overlayBackground["focusInlineMenuList"]();
++        expect(overlayBackground["checkIsInlineMenuListVisible"]()).toBe(true);
 +        expect(listPortSpy.postMessage).toHaveBeenCalledWith({
 +          command: "updateAutofillInlineMenuPosition",
 +          styles: { visibility: "visible" },
@@ -409,13 +947,15 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..c21c0e6aa2f0339e8476de330ceeeaa9
 +        sendPortMessage(oldConnector, { command, styles: { height: "10px" }, portKey });
 +        triggerPortOnDisconnectEvent(oldList);
 +        expect(overlayBackground["inlineMenuListPort"]).toBe(listPortSpy);
-+        expect(overlayBackground["getInlineMenuListPosition"](null, 800).top).toBe("584px");
++        expect(overlayBackground["getInlineMenuListPosition"](null, 800)).toMatchObject({
++          top: "584px",
++        });
 +      });
 +
        it("sends a message to the list port to update the menu iframe position", () => {
          sendPortMessage(listMessageConnectorSpy, {
            command: "updateAutofillInlineMenuListHeight",
-@@ -4418,7 +4586,7 @@ describe("OverlayBackground", () => {
+@@ -4418,7 +4688,7 @@ describe("OverlayBackground", () => {
  
          expect(listPortSpy.postMessage).toHaveBeenCalledWith({
            command: "updateAutofillInlineMenuPosition",
@@ -425,10 +965,18 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..c21c0e6aa2f0339e8476de330ceeeaa9
        });
  
 diff --git a/apps/browser/src/autofill/background/overlay.background.ts b/apps/browser/src/autofill/background/overlay.background.ts
-index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..fc16ccf9904f72151a5d9f06b2b4a123db7f153b 100644
+index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..25a653cb4eb4ab05b2656d78d90eee89f093a2d3 100644
 --- a/apps/browser/src/autofill/background/overlay.background.ts
 +++ b/apps/browser/src/autofill/background/overlay.background.ts
-@@ -179,9 +179,14 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -111,6 +111,7 @@ import { ModifyLoginCipherFormData } from "./abstractions/overlay-notifications.
+ import {
+   BuildCipherDataParams,
+   CloseInlineMenuMessage,
++  OpenInlineMenuMessage,
+   CurrentAddNewItemData,
+   FocusedFieldData,
+   InlineMenuButtonPortMessageHandlers,
+@@ -179,9 +180,15 @@ export class OverlayBackground implements OverlayBackgroundInterface {
    private focusedFieldData: FocusedFieldData | null = null;
    private allFieldData: AutofillField[] = [];
    private isFieldCurrentlyFocused: boolean = false;
@@ -438,12 +986,13 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..fc16ccf9904f72151a5d9f06b2b4a123
    private isFieldCurrentlyFilling: boolean = false;
    private isInlineMenuButtonVisible: boolean = false;
    private isInlineMenuListVisible: boolean = false;
++  private focusWhenReady = false;
 +  private emptyList = false;
 +  private showEmptyList = false;
    private showPasskeysLabelsWithinInlineMenu: boolean = false;
    private passkeyAuthTabId: number | null = null;
    private readonly validPortConnections: Set<string> = new Set([
-@@ -194,8 +199,10 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -194,8 +201,10 @@ export class OverlayBackground implements OverlayBackgroundInterface {
      autofillOverlayElementClosed: ({ message, sender }) =>
        this.overlayElementClosed(message, sender),
      autofillOverlayAddNewVaultItem: ({ message, sender }) => this.addNewVaultItem(message, sender),
@@ -456,6 +1005,17 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..fc16ccf9904f72151a5d9f06b2b4a123
      checkIsInlineMenuCiphersPopulated: ({ sender }) =>
        this.checkIsInlineMenuCiphersPopulated(sender),
      updateFocusedFieldData: ({ message, sender }) => this.setFocusedFieldData(message, sender),
+@@ -206,9 +215,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+     checkIsFieldCurrentlyFilling: () => this.checkIsFieldCurrentlyFilling(),
+     getAutofillInlineMenuVisibility: () => this.getInlineMenuVisibility(),
+     openAutofillInlineMenu: ({ message, sender }) =>
+-      this.withSenderTab(sender, () =>
+-        this.openInlineMenu(sender, message.isOpeningFullInlineMenu),
+-      ),
++      this.withSenderTab(sender, () => this.openInlineMenu(sender, message)),
+     getInlineMenuCardsVisibility: () => this.getInlineMenuCardsVisibility(),
+     getInlineMenuIdentitiesVisibility: () => this.getInlineMenuIdentitiesVisibility(),
+     getInlineMenuSshKeysVisibility: () => this.getInlineMenuSshKeysVisibility(),
 @@ -250,6 +257,12 @@ export class OverlayBackground implements OverlayBackgroundInterface {
      checkAutofillInlineMenuButtonFocused: ({ port }) =>
        this.checkInlineMenuButtonFocused(port.sender),
@@ -492,7 +1052,45 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..fc16ccf9904f72151a5d9f06b2b4a123
        if (focusedFieldTab) {
          this.closeInlineMenu({ tab: focusedFieldTab }, { forceCloseInlineMenu: true });
        }
-@@ -649,7 +665,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -533,7 +549,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+       this.inlineMenuCiphers.set(`inline-menu-cipher-${cipherIndex}`, ciphersViews[cipherIndex]);
+     }
+ 
+-    await this.updateInlineMenuListCiphers(currentTab);
++    await this.updateInlineMenuListCiphers();
+ 
+     if (refocusField) {
+       await BrowserApi.tabSendMessage(currentTab, { command: "focusMostRecentlyFocusedField" });
+@@ -542,17 +558,23 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+ 
+   /**
+    * Updates the inline menu list's ciphers and sends the updated list to the inline menu list iframe.
+-   *
+-   * @param tab - The current tab
+    */
+-  private async updateInlineMenuListCiphers(tab: chrome.tabs.Tab) {
++  private async updateInlineMenuListCiphers() {
++    const field = this.focusedFieldData;
++    const port = this.inlineMenuListPort;
+     const ciphers = await this.getInlineMenuCipherData();
+-    this.postMessageToPort(this.inlineMenuListPort, {
++    if (
++      (await this.getAuthStatus()) !== AuthenticationStatus.Unlocked ||
++      field !== this.focusedFieldData ||
++      port !== this.inlineMenuListPort
++    ) {
++      return;
++    }
++    this.postMessageToPort(port, {
+       command: "updateAutofillInlineMenuListCiphers",
+       ciphers,
+       showInlineMenuAccountCreation: this.shouldShowInlineMenuAccountCreation(),
+       showPasskeysLabels: this.showPasskeysLabelsWithinInlineMenu,
+-      focusedFieldHasValue: await this.checkFocusedFieldHasValue(tab),
+     });
+   }
+ 
+@@ -649,7 +671,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
      if (this.shouldShowInlineMenuAccountCreation()) {
        inlineMenuCipherData = await this.buildInlineMenuAccountCreationCiphers(
          inlineMenuCiphersArray,
@@ -501,15 +1099,67 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..fc16ccf9904f72151a5d9f06b2b4a123
          iconsServerUrl,
        );
      } else {
-@@ -906,6 +922,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -735,6 +757,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+   ) {
+     const inlineMenuCipherData: InlineMenuCipherData[] = [];
+     const passkeyCipherData: InlineMenuCipherData[] = [];
++    const prefix = this.focusedFieldData?.usernamePrefix?.toLowerCase();
+     const domainExclusions = await this.getExcludedDomains();
+     let domainExclusionsSet: Set<string> | null = null;
+     if (domainExclusions) {
+@@ -760,6 +783,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+ 
+         case CipherType.Login:
+           if (
++            (prefix && !cipher.login?.username?.toLowerCase().startsWith(prefix)) ||
+             areKeyValuesNull(cipher.login, ["username", "password", "totp", "fido2Credentials"])
+           ) {
+             continue;
+@@ -854,16 +878,9 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+    * @returns boolean
+    */
+   private isTotpFieldForCurrentField(): boolean {
+-    if (!this.focusedFieldData) {
+-      return false;
+-    }
+-    const totpFields = this.getTotpFields();
+-    if (!totpFields) {
+-      return false;
+-    }
+     return (
+-      totpFields.length > 0 &&
+-      this.focusedFieldData?.accountCreationFieldType === InlineMenuAccountCreationFieldType.Totp
++      this.focusedFieldMatchesAccountCreationType(InlineMenuAccountCreationFieldType.Totp) &&
++      this.getTotpFields().length > 0
+     );
+   }
+ 
+@@ -897,17 +914,20 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+     };
+ 
+     if (cipher.type === CipherType.Login) {
+-      const totpResponse = cipher.login?.totp
+-        ? await firstValueFrom(this.totpService.getCode$(cipher.login.totp))
+-        : undefined;
++      const totpField = this.isTotpFieldForCurrentField();
++      const totpResponse =
++        totpField && cipher.login?.totp
++          ? await firstValueFrom(this.totpService.getCode$(cipher.login.totp))
++          : undefined;
+ 
+       const fido2Cred = cipher.login.fido2Credentials?.[0];
+       const rpName = typeof fido2Cred?.rpName === "string" ? fido2Cred.rpName : undefined;
        const userName = typeof fido2Cred?.userName === "string" ? fido2Cred.userName : undefined;
        inlineMenuData.login = {
          username: cipher.login.username,
 +        hasPassword: !!cipher.login.password,
          totp: totpResponse?.code,
-         totpField: this.isTotpFieldForCurrentField(),
+-        totpField: this.isTotpFieldForCurrentField(),
++        totpField,
          totpCodeTimeInterval: totpResponse?.period,
-@@ -1393,7 +1410,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+         passkey:
+           hasPasskey && rpName !== undefined && userName !== undefined
+@@ -1393,7 +1413,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
    private async updateInlineMenuPositionAfterRepositionEvent(
      sender: chrome.runtime.MessageSender | void,
    ) {
@@ -518,7 +1168,17 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..fc16ccf9904f72151a5d9f06b2b4a123
        return;
      }
  
-@@ -1600,7 +1617,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -1418,7 +1438,8 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+     if (
+       sender.tab &&
+       (await this.checkFocusedFieldHasValue(sender.tab)) &&
+-      (this.checkIsInlineMenuCiphersPopulated(sender) ||
++      ((typeof this.focusedFieldData?.usernamePrefix !== "string" &&
++        this.checkIsInlineMenuCiphersPopulated(sender)) ||
+         (await this.getAuthStatus()) !== AuthenticationStatus.Unlocked)
+     ) {
+       return;
+@@ -1600,7 +1621,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
  
      if (isInvalidResponseStatusCode(details.statusCode)) {
        if (tabId !== null && tabId !== undefined) {
@@ -527,15 +1187,16 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..fc16ccf9904f72151a5d9f06b2b4a123
          if (resolvedTab) {
            this.closeInlineMenu({ tab: resolvedTab }, { forceCloseInlineMenu: true });
          }
-@@ -1765,6 +1782,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -1765,6 +1786,8 @@ export class OverlayBackground implements OverlayBackgroundInterface {
      this.inlineMenuListMessageConnectorPort?.disconnect();
      this.inlineMenuListMessageConnectorPort = null;
      this.isInlineMenuListVisible = false;
++    this.focusWhenReady = false;
 +    this.resetList();
    }
  
    /**
-@@ -1857,6 +1875,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -1857,6 +1880,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
      const focusedTabId = this.focusedFieldData?.tabId;
      const focusedFrameId = this.focusedFieldData?.frameId;
      if (
@@ -543,16 +1204,16 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..fc16ccf9904f72151a5d9f06b2b4a123
        !overlayElement ||
        !this.senderTabHasFocusedField(sender) ||
        !this.focusedFieldData ||
-@@ -1902,7 +1921,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -1902,7 +1926,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
  
      this.postMessageToPort(this.inlineMenuListPort, {
        command: "updateAutofillInlineMenuPosition",
 -      styles: this.getInlineMenuListPosition(subFrameOffsets),
-+      styles: this.getInlineMenuListPosition(subFrameOffsets, sender.tab.height),
++      styles: this.getInlineMenuListPosition(subFrameOffsets, sender.tab.height, sender.tab.width),
      });
      this.startInlineMenuFadeIn$.next();
    }
-@@ -1928,6 +1947,10 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -1928,6 +1952,10 @@ export class OverlayBackground implements OverlayBackgroundInterface {
  
      if (!overlayElement || overlayElement === AutofillOverlayElement.List) {
        this.isInlineMenuListVisible = isVisible ?? false;
@@ -563,7 +1224,7 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..fc16ccf9904f72151a5d9f06b2b4a123
      }
    }
  
-@@ -2031,7 +2054,10 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -2031,7 +2059,11 @@ export class OverlayBackground implements OverlayBackgroundInterface {
     * Gets the position of the focused field and calculates the position
     * of the inline menu list based on the focused field's position and dimensions.
     */
@@ -571,11 +1232,12 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..fc16ccf9904f72151a5d9f06b2b4a123
 +  private getInlineMenuListPosition(
 +    subFrameOffsets: SubFrameOffsetData | null,
 +    viewport = Infinity,
++    viewportWidth = Infinity,
 +  ) {
      if (!this.focusedFieldData) {
        return {};
      }
-@@ -2066,10 +2092,12 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -2066,12 +2098,19 @@ export class OverlayBackground implements OverlayBackgroundInterface {
      const list = {
        top: Math.round(top + height + subFrameTopOffset),
        left: Math.round(left + subFrameLeftOffset),
@@ -583,30 +1245,223 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..fc16ccf9904f72151a5d9f06b2b4a123
 +      height: this.listHeight,
        width: Math.round(width),
      };
++    if (left + subFrameLeftOffset >= 0 && left + subFrameLeftOffset + width <= viewportWidth) {
++      list.width = Math.min(Math.max(260, list.width), viewportWidth - 2);
++      list.left = Math.min(list.left, viewportWidth - list.width - 2);
++    }
 +    this.listAnchor = { top: Math.floor(top + subFrameTopOffset), bottom: list.top, viewport };
      this.inlineMenuPosition.list = list;
 +    this.positionList();
  
      return {
++      ...(list.height ? { height: `${list.height}px` } : {}),
        width: `${list.width}px`,
-@@ -2470,6 +2498,8 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+       top: `${list.top}px`,
+       left: `${list.left}px`,
+@@ -2107,6 +2146,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
      }
-     this.cancelInlineMenuDelayedClose$.next(true);
  
+     const previousFocusedFieldData = this.focusedFieldData;
++    this.focusWhenReady = false;
+     const frameId = sender.frameId !== null && sender.frameId !== undefined ? sender.frameId : 0;
+     this.focusedFieldData = {
+       ...focusedFieldData,
+@@ -2150,6 +2190,11 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+       this.updateOverlayCiphers(updateAllCipherTypes).catch((error) =>
+         this.logService.error(error),
+       );
++    } else if (
++      this.inlineMenuListPort &&
++      (previousFocusedFieldData?.usernamePrefix ?? "") !== (focusedFieldData.usernamePrefix ?? "")
++    ) {
++      void this.updateInlineMenuListCiphers().catch((error) => this.logService.error(error));
+     }
+   }
+ 
+@@ -2213,7 +2258,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+     }
+ 
+     if (sender.tab) {
+-      await this.updateInlineMenuListCiphers(sender.tab);
++      await this.updateInlineMenuListCiphers();
+     }
+   }
+ 
+@@ -2459,72 +2504,78 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+    * Sends a message to the currently active tab to open the autofill inline menu.
+    *
+    * @param sender - The sender of the port message
+-   * @param isOpeningFullInlineMenu - Identifies whether the full inline menu should be forced open regardless of other states
+    */
+   private async openInlineMenu(
+     sender: chrome.runtime.MessageSender,
+-    isOpeningFullInlineMenu = false,
++    {
++      isOpeningFullInlineMenu: explicit = false,
++      usernamePrefix,
++      focusedFieldOpid,
++    }: OpenInlineMenuMessage,
+   ) {
+-    if (!sender?.tab) {
++    if (!sender.tab) {
+       return;
+     }
+-    this.cancelInlineMenuDelayedClose$.next(true);
+-
+-    if (isOpeningFullInlineMenu) {
+-      await this.updateInlineMenuPosition(sender, AutofillOverlayElement.Button);
+-      await this.updateInlineMenuPosition(sender, AutofillOverlayElement.List);
++    const field = this.focusedFieldData;
++    const editing = usernamePrefix !== undefined;
++    if (
++      editing &&
++      (typeof field?.usernamePrefix !== "string" ||
++        field.focusedFieldOpid !== focusedFieldOpid ||
++        !this.isFieldCurrentlyFocused ||
++        !this.senderFrameHasFocusedField(sender))
++    ) {
+       return;
+     }
+-
+-    if (!(await this.checkFocusedFieldHasValue(sender.tab))) {
+-      await this.openInlineMenuOnEmptyField(sender);
++    this.cancelInlineMenuDelayedClose$.next(true);
++    const prefix = usernamePrefix ?? (explicit ? "" : field?.usernamePrefix);
++    if (typeof field?.usernamePrefix === "string" && field.usernamePrefix !== prefix) {
++      const current = { ...field, usernamePrefix: prefix };
++      this.focusedFieldData = current;
++      if (this.inlineMenuListPort) {
++        await this.updateInlineMenuListCiphers();
++        if (current !== this.focusedFieldData || (editing && !this.isFieldCurrentlyFocused)) {
++          return;
++        }
++      }
++    }
 +    this.dismissedByScroll = false;
-+    this.setEmptyListIntent(isOpeningFullInlineMenu);
-     if (isOpeningFullInlineMenu) {
-       await this.updateInlineMenuPosition(sender, AutofillOverlayElement.Button);
++    this.setEmptyListIntent(explicit);
++    const current = this.focusedFieldData;
++    const suggesting =
++      !explicit &&
++      typeof current?.usernamePrefix === "string" &&
++      !this.shouldShowInlineMenuAccountCreation() &&
++      (await this.getAuthStatus()) === AuthenticationStatus.Unlocked;
++    if (
++      suggesting &&
++      (!this.isFieldCurrentlyFocused || (editing && this.isInlineMenuListVisible))
++    ) {
+       return;
+     }
+-
+-    await this.openInlineMenuOnFilledField(sender);
+-  }
+-
+-  /**
+-   * Triggers logic that handles opening the inline menu on an empty form field.
+-   *
+-   * @param sender - The sender of the port message
+-   */
+-  private async openInlineMenuOnEmptyField(sender: chrome.runtime.MessageSender) {
+-    if ((await this.getInlineMenuVisibility()) === AutofillOverlayVisibility.OnFieldFocus) {
+-      await this.updateInlineMenuPosition(sender, AutofillOverlayElement.Button);
+-      await this.updateInlineMenuPosition(sender, AutofillOverlayElement.List);
+-
++    const filled = !explicit && !suggesting && (await this.checkFocusedFieldHasValue(sender.tab));
++    const showList =
++      explicit ||
++      (filled
++        ? await this.shouldShowSaveLoginInlineMenuList(sender.tab)
++        : (await this.getInlineMenuVisibility()) === AutofillOverlayVisibility.OnFieldFocus);
++    if (current !== this.focusedFieldData || (editing && !this.isFieldCurrentlyFocused)) {
+       return;
+     }
+-
+-    if (this.inlineMenuListPort) {
++    if (!showList && (filled ? this.isInlineMenuListVisible : this.inlineMenuListPort)) {
+       this.closeInlineMenu(sender, {
+         forceCloseInlineMenu: true,
+         overlayElement: AutofillOverlayElement.List,
+       });
+     }
+     await this.updateInlineMenuPosition(sender, AutofillOverlayElement.Button);
+-  }
+-
+-  /**
+-   * Triggers logic that handles opening the inline menu on a form field that has a value.
+-   *
+-   * @param sender - The sender of the port message
+-   */
+-  private async openInlineMenuOnFilledField(sender: chrome.runtime.MessageSender) {
+-    if (sender.tab && (await this.shouldShowSaveLoginInlineMenuList(sender.tab))) {
+-      await this.updateInlineMenuPosition(sender, AutofillOverlayElement.Button);
++    if (
++      showList &&
++      current === this.focusedFieldData &&
++      (!editing || this.isFieldCurrentlyFocused)
++    ) {
        await this.updateInlineMenuPosition(sender, AutofillOverlayElement.List);
-@@ -2652,6 +2682,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+-      return;
+     }
+-
+-    if (this.isInlineMenuListVisible) {
+-      this.closeInlineMenu(sender, {
+-        forceCloseInlineMenu: true,
+-        overlayElement: AutofillOverlayElement.List,
+-      });
+-    }
+-    await this.updateInlineMenuPosition(sender, AutofillOverlayElement.Button);
+   }
+ 
+   /**
+@@ -2589,7 +2640,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+     }
+ 
+     if (port.sender) {
+-      await this.openInlineMenu(port.sender, true);
++      await this.openInlineMenu(port.sender, { isOpeningFullInlineMenu: true });
+     }
+   }
+ 
+@@ -2652,7 +2703,11 @@ export class OverlayBackground implements OverlayBackgroundInterface {
     * Facilitates redirecting focus to the inline menu list.
     */
    private focusInlineMenuList() {
+-    this.postMessageToPort(this.inlineMenuListPort, { command: "focusAutofillInlineMenuList" });
 +    this.setEmptyListIntent(true);
-     this.postMessageToPort(this.inlineMenuListPort, { command: "focusAutofillInlineMenuList" });
++    this.focusWhenReady = !this.listHeight;
++    if (!this.focusWhenReady) {
++      this.postMessageToPort(this.inlineMenuListPort, { command: "focusAutofillInlineMenuList" });
++    }
    }
  
-@@ -3271,23 +3302,63 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+   /**
+@@ -2704,6 +2759,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+         "newItem",
+         "newLogin",
+         "noItemsToShow",
++        "openWarden",
+         "opensInANewWindow",
+         "passkeys",
+         "passwordRegenerated",
+@@ -3209,6 +3265,9 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+     }
+ 
+     this.isFieldCurrentlyFocused = message.isFieldCurrentlyFocused ?? false;
++    if (!this.isFieldCurrentlyFocused) {
++      this.focusWhenReady = false;
++    }
+   }
+ 
+   /**
+@@ -3245,7 +3304,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+    * Returns the visibility status of the inline menu list.
+    */
+   private checkIsInlineMenuListVisible(): boolean {
+-    return this.isInlineMenuListVisible;
++    return this.isInlineMenuListVisible && (!this.emptyList || this.showEmptyList);
+   }
+ 
+   /**
+@@ -3271,21 +3330,66 @@ export class OverlayBackground implements OverlayBackgroundInterface {
      });
    }
  
@@ -619,10 +1474,11 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..fc16ccf9904f72151a5d9f06b2b4a123
 +
 +  private positionList() {
 +    const { list } = this.inlineMenuPosition;
-+    if (!list?.height || !this.listAnchor) {
++    if (!list || !this.listAnchor) {
 +      return;
 +    }
 +    const { top, bottom, viewport } = this.listAnchor;
++    list.height = Math.min(this.listHeight, Math.max(0, Math.max(top, viewport - bottom) - 2));
 +    const outerHeight = list.height + 2;
 +    list.top = bottom + outerHeight > viewport && top >= outerHeight ? top - outerHeight : bottom;
 +  }
@@ -650,6 +1506,7 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..fc16ccf9904f72151a5d9f06b2b4a123
 +      list.height = height;
 +      this.positionList();
 +      styles.top = `${list.top}px`;
++      styles.height = `${list.height}px`;
      }
  
      this.postMessageToPort(this.inlineMenuListPort, {
@@ -660,8 +1517,11 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..fc16ccf9904f72151a5d9f06b2b4a123
 +        visibility: this.emptyList && !this.showEmptyList ? "hidden" : "visible",
 +      },
      });
-   }
- 
++    if (this.focusWhenReady && height > 0 && this.isFieldCurrentlyFocused) {
++      this.focusInlineMenuList();
++    }
++  }
++
 +  private setEmptyListIntent(explicit: boolean) {
 +    if (this.showEmptyList === explicit) {
 +      return;
@@ -670,12 +1530,10 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..fc16ccf9904f72151a5d9f06b2b4a123
 +    if (this.emptyList) {
 +      this.updateInlineMenuListHeight({});
 +    }
-+  }
-+
+   }
+ 
    /**
-    * Handles verifying whether the inline menu should be repositioned. This is used to
-    * guard against removing the inline menu when other frames trigger a resize event.
-@@ -3348,13 +3419,18 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -3348,13 +3452,18 @@ export class OverlayBackground implements OverlayBackgroundInterface {
     *
     * @param sender - The sender of the message
     */
@@ -695,7 +1553,7 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..fc16ccf9904f72151a5d9f06b2b4a123
      this.toggleInlineMenuHidden({ isInlineMenuHidden: true }, sender).catch((error) =>
        this.logService.error(error),
      );
-@@ -3400,7 +3476,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -3400,7 +3509,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
     * @param sender - The sender of the message
     */
    private repositionInlineMenu = async (sender: chrome.runtime.MessageSender) => {
@@ -704,7 +1562,19 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..fc16ccf9904f72151a5d9f06b2b4a123
        return;
      }
      this.cancelInlineMenuFadeInAndPositionUpdate();
-@@ -3625,6 +3701,9 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -3574,7 +3683,10 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+       showAnimations: await firstValueFrom(this.autofillService.enableInlineMenuAnimation$),
+       theme: await firstValueFrom(this.themeStateService.selectedTheme$),
+       translations: this.getInlineMenuTranslations(),
+-      ciphers: isInlineMenuListPort ? await this.getInlineMenuCipherData() : null,
++      ciphers:
++        isInlineMenuListPort && authStatus === AuthenticationStatus.Unlocked
++          ? await this.getInlineMenuCipherData()
++          : null,
+       portKey: this.portKeyForTab[port.sender.tab.id],
+       portName: isInlineMenuListPort
+         ? AutofillOverlayPort.ListMessageConnector
+@@ -3625,6 +3737,9 @@ export class OverlayBackground implements OverlayBackgroundInterface {
    private storeOverlayPort(port: chrome.runtime.Port) {
      if (port.name === AutofillOverlayPort.List) {
        this.storeExpiredOverlayPort(this.inlineMenuListPort);
@@ -714,7 +1584,7 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..fc16ccf9904f72151a5d9f06b2b4a123
        this.inlineMenuListPort = port;
        return;
      }
-@@ -3733,7 +3812,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -3733,7 +3848,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
        handler = this.inlineMenuButtonPortMessageHandlers[command];
      }
  
@@ -723,7 +1593,7 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..fc16ccf9904f72151a5d9f06b2b4a123
        handler = this.inlineMenuListPortMessageHandlers[command];
      }
  
-@@ -3754,9 +3833,10 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -3754,9 +3869,10 @@ export class OverlayBackground implements OverlayBackgroundInterface {
     * @param port - The port that was disconnected
     */
    private handlePortOnDisconnect = (port: chrome.runtime.Port) => {
@@ -735,7 +1605,7 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..fc16ccf9904f72151a5d9f06b2b4a123
        this.inlineMenuListPort = null;
        this.inlineMenuListMessageConnectorPort?.disconnect();
        this.inlineMenuListMessageConnectorPort = null;
-@@ -3766,7 +3846,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -3766,7 +3882,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
            port.sender,
          );
        }
@@ -1314,10 +2184,10 @@ index 2e51d82dd0726e803f9d0a39224ad25ff58a5710..4247b8166fdb57cc8472d18c740b158e
  `;
 diff --git a/apps/browser/src/autofill/content/components/notification/surface.ts b/apps/browser/src/autofill/content/components/notification/surface.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..b4506fc5ea2c1a43df728e006a137a41508112d4
+index 0000000000000000000000000000000000000000..529924ace5a9fcca42956951592a11d9e1769877
 --- /dev/null
 +++ b/apps/browser/src/autofill/content/components/notification/surface.ts
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,26 @@
 +import { css } from "@emotion/css";
 +
 +import { Theme } from "@bitwarden/common/platform/enums";
@@ -1329,7 +2199,8 @@ index 0000000000000000000000000000000000000000..b4506fc5ea2c1a43df728e006a137a41
 +export const notificationSurface = (theme: Theme, options = false) => css`
 +  position: absolute;
 +  right: 20px;
-+  width: 400px;
++  box-sizing: border-box;
++  width: min(400px, 100% - 30px);
 +  overflow: ${options ? "visible" : "hidden"};
 +  background: ${themes[theme].background.DEFAULT};
 +  border: 1px solid ${themes[theme].secondary[100]};
@@ -1356,6 +2227,24 @@ index 8934fe6a031cf1c920e51f2c1a7be5bd9f6b7b80..672881f0663a2fc23fab196d72864481
      <meta charset="utf-8" />
    </head>
    <body></body>
+diff --git a/apps/browser/src/autofill/notification/bar.ts b/apps/browser/src/autofill/notification/bar.ts
+index 666181a5eb4d840c47d9b785f27f980c61ed58de..5354964de2b7b24e874b27d2b878fb1d2ac432fd 100644
+--- a/apps/browser/src/autofill/notification/bar.ts
++++ b/apps/browser/src/autofill/notification/bar.ts
+@@ -381,7 +381,12 @@ function handleSaveCipherConfirmation(message: NotificationBarWindowMessage) {
+   const notificationTestId = getNotificationTestId(resolvedType, true);
+   appendHeaderMessageToTitle(headerMessage);
+ 
+-  globalThis.setTimeout(() => sendPlatformMessage({ command: "bgCloseNotificationBar" }), 5000);
++  const confirmation = notificationBarIframeInitData;
++  globalThis.setTimeout(() => {
++    if (notificationBarIframeInitData === confirmation) {
++      sendPlatformMessage({ command: "bgCloseNotificationBar" });
++    }
++  }, 5000);
+ 
+   return render(
+     NotificationConfirmationContainer({
 diff --git a/apps/browser/src/autofill/overlay/inline-menu/iframe-content/__snapshots__/autofill-inline-menu-iframe.service.spec.ts.snap b/apps/browser/src/autofill/overlay/inline-menu/iframe-content/__snapshots__/autofill-inline-menu-iframe.service.spec.ts.snap
 index 68f4447da1ed9d6c2b28c4fca465ff0d608817f4..309d5285eb9dfae5e66f5f80caa2f169e126c852 100644
 --- a/apps/browser/src/autofill/overlay/inline-menu/iframe-content/__snapshots__/autofill-inline-menu-iframe.service.spec.ts.snap
@@ -1431,18 +2320,18 @@ index 815147cf16ef8b203e1110f5e86978fef92865b1..a901448e88dd5e530d3ad4b6d189ac94
        return;
      }
 diff --git a/apps/browser/src/autofill/overlay/inline-menu/iframe-content/autofill-inline-menu-list-iframe.ts b/apps/browser/src/autofill/overlay/inline-menu/iframe-content/autofill-inline-menu-list-iframe.ts
-index a23faa37473c5a84360f7cefc23cfc4efcd467fa..0e94778737e401becd287c1fc2527b8317d6145d 100644
+index a23faa37473c5a84360f7cefc23cfc4efcd467fa..8b2828f0dbd0601497bbada6ca0a6a3f177239dc 100644
 --- a/apps/browser/src/autofill/overlay/inline-menu/iframe-content/autofill-inline-menu-list-iframe.ts
 +++ b/apps/browser/src/autofill/overlay/inline-menu/iframe-content/autofill-inline-menu-list-iframe.ts
-@@ -9,13 +9,14 @@ export class AutofillInlineMenuListIframe extends AutofillInlineMenuIframeElemen
+@@ -9,13 +9,12 @@ export class AutofillInlineMenuListIframe extends AutofillInlineMenuIframeElemen
        AutofillOverlayPort.List,
        {
          height: "0px",
-+        visibility: "hidden",
-         minWidth: "260px",
-         maxHeight: "180px",
+-        minWidth: "260px",
+-        maxHeight: "180px",
 -        boxShadow: "rgba(0, 0, 0, 0.1) 2px 4px 6px 0px",
 -        borderRadius: "4px",
++        maxHeight: "320px",
 +        boxShadow: "0 4px 12px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.12)",
 +        borderRadius: "12px",
          borderWidth: "1px",
@@ -1569,7 +2458,7 @@ index 0103472b3c021724f05276f3c865c07ef4d5d29a..fc452b04856be495e40f71ad4b25a5ec
      <meta name="viewport" content="width=device-width,initial-scale=1" />
    </head>
 diff --git a/apps/browser/src/autofill/overlay/inline-menu/pages/list/__snapshots__/autofill-inline-menu-list.spec.ts.snap b/apps/browser/src/autofill/overlay/inline-menu/pages/list/__snapshots__/autofill-inline-menu-list.spec.ts.snap
-index f77f5857696b9490fbfc03d5970addbccfd4c46a..a8590b08fa39c62e3c4923e67a8f1737094f475d 100644
+index f77f5857696b9490fbfc03d5970addbccfd4c46a..d56737e72a2e9dc677dfebadd9c7d3a0fae47351 100644
 --- a/apps/browser/src/autofill/overlay/inline-menu/pages/list/__snapshots__/autofill-inline-menu-list.spec.ts.snap
 +++ b/apps/browser/src/autofill/overlay/inline-menu/pages/list/__snapshots__/autofill-inline-menu-list.spec.ts.snap
 @@ -305,7 +305,7 @@ exports[`AutofillInlineMenuList initAutofillInlineMenuList the list of ciphers f
@@ -1632,7 +2521,7 @@ index f77f5857696b9490fbfc03d5970addbccfd4c46a..a8590b08fa39c62e3c4923e67a8f1737
 +      src="../images/icon38.png"
 +      width="18"
 +    />
-+    Warden
++    Open Warden
 +  </button>
  </div>
  `;
@@ -1697,7 +2586,7 @@ index f77f5857696b9490fbfc03d5970addbccfd4c46a..a8590b08fa39c62e3c4923e67a8f1737
 +      src="../images/icon38.png"
 +      width="18"
 +    />
-+    Warden
++    Open Warden
 +  </button>
  </div>
  `;
@@ -1762,7 +2651,7 @@ index f77f5857696b9490fbfc03d5970addbccfd4c46a..a8590b08fa39c62e3c4923e67a8f1737
 +      src="../images/icon38.png"
 +      width="18"
 +    />
-+    Warden
++    Open Warden
 +  </button>
  </div>
  `;
@@ -1809,16 +2698,16 @@ index f77f5857696b9490fbfc03d5970addbccfd4c46a..a8590b08fa39c62e3c4923e67a8f1737
 +      src="../images/icon38.png"
 +      width="18"
 +    />
-+    Warden
++    Open Warden
 +  </button>
  </div>
  `;
  
 diff --git a/apps/browser/src/autofill/overlay/inline-menu/pages/list/autofill-inline-menu-list.spec.ts b/apps/browser/src/autofill/overlay/inline-menu/pages/list/autofill-inline-menu-list.spec.ts
-index 52be90b91f4116f4df63dc50ad48e1e1032d1ca9..04b90f4cb4b5a00d7c6174052df26b315bea222c 100644
+index 52be90b91f4116f4df63dc50ad48e1e1032d1ca9..c875b6b08664081e5b8cc5c819bfd2afecf46ad5 100644
 --- a/apps/browser/src/autofill/overlay/inline-menu/pages/list/autofill-inline-menu-list.spec.ts
 +++ b/apps/browser/src/autofill/overlay/inline-menu/pages/list/autofill-inline-menu-list.spec.ts
-@@ -75,6 +75,58 @@ describe("AutofillInlineMenuList", () => {
+@@ -75,6 +75,82 @@ describe("AutofillInlineMenuList", () => {
    });
  
    describe("initAutofillInlineMenuList", () => {
@@ -1848,6 +2737,30 @@ index 52be90b91f4116f4df63dc50ad48e1e1032d1ca9..04b90f4cb4b5a00d7c6174052df26b31
 +      },
 +    );
 +
++    it("requests the full list after a short viewport", async () => {
++      postWindowMessage(
++        createInitAutofillInlineMenuListMessageMock({
++          portKey,
++          ciphers: [createAutofillOverlayCipherDataMock(1)],
++        }),
++      );
++      await flushPromises();
++      const target = autofillInlineMenuList["inlineMenuListContainer"];
++      const list = target.querySelector('[role="list"]')!;
++      Object.defineProperties(list, {
++        scrollHeight: { value: 378 },
++        clientHeight: { value: 188 },
++      });
++      const send = jest.spyOn(autofillInlineMenuList as any, "postMessageToParent");
++      autofillInlineMenuList["handleResizeObserver"]([
++        { target, contentRect: { height: 228 } } as unknown as ResizeObserverEntry,
++      ]);
++      expect(send).toHaveBeenCalledWith({
++        command: "updateAutofillInlineMenuListHeight",
++        styles: { height: "310px" },
++      });
++    });
++
 +    it.each([false, true])(
 +      "keeps vault actions separate from filling with Lit %s",
 +      async (useLitComponents) => {
@@ -1863,7 +2776,7 @@ index 52be90b91f4116f4df63dc50ad48e1e1032d1ca9..04b90f4cb4b5a00d7c6174052df26b31
 +          autofillInlineMenuList["inlineMenuListContainer"].querySelector<HTMLButtonElement>(
 +            ".vault-button",
 +          )!;
-+        expect(button.textContent).toBe("Warden");
++        expect(button.textContent).toBe("Open Warden");
 +        expect(button.querySelector("img")?.getAttribute("src")).toBe("../images/icon38.png");
 +        const send = jest.spyOn(autofillInlineMenuList as any, "postMessageToParent");
 +        jest.spyOn(EventSecurity, "isEventTrusted").mockReturnValueOnce(false);
@@ -1877,7 +2790,7 @@ index 52be90b91f4116f4df63dc50ad48e1e1032d1ca9..04b90f4cb4b5a00d7c6174052df26b31
      it("adds the no-animations class to the container when showAnimations is false", async () => {
        postWindowMessage(
          createInitAutofillInlineMenuListMessageMock({
-@@ -1105,8 +1157,15 @@ describe("AutofillInlineMenuList", () => {
+@@ -1105,8 +1181,15 @@ describe("AutofillInlineMenuList", () => {
            const firstFillCipherElement = fillCipherElements[0];
            jest.spyOn(firstFillCipherElement as HTMLElement, "focus");
  
@@ -1893,7 +2806,7 @@ index 52be90b91f4116f4df63dc50ad48e1e1032d1ca9..04b90f4cb4b5a00d7c6174052df26b31
            expect((firstFillCipherElement as HTMLElement).focus).toHaveBeenCalled();
          });
  
-@@ -1153,8 +1212,15 @@ describe("AutofillInlineMenuList", () => {
+@@ -1153,8 +1236,15 @@ describe("AutofillInlineMenuList", () => {
            const lastFillCipherElement = fillCipherElements[fillCipherElements.length - 1];
            jest.spyOn(lastFillCipherElement as HTMLElement, "focus");
  
@@ -1909,7 +2822,7 @@ index 52be90b91f4116f4df63dc50ad48e1e1032d1ca9..04b90f4cb4b5a00d7c6174052df26b31
            expect((lastFillCipherElement as HTMLElement).focus).toHaveBeenCalled();
          });
  
-@@ -1510,8 +1576,15 @@ describe("AutofillInlineMenuList", () => {
+@@ -1510,8 +1600,15 @@ describe("AutofillInlineMenuList", () => {
            const fillCipherButton = cipherContainerElements[1].querySelector(".fill-cipher-button");
            jest.spyOn(fillCipherButton as HTMLElement, "focus");
  
@@ -1926,7 +2839,7 @@ index 52be90b91f4116f4df63dc50ad48e1e1032d1ca9..04b90f4cb4b5a00d7c6174052df26b31
          });
  
 diff --git a/apps/browser/src/autofill/overlay/inline-menu/pages/list/autofill-inline-menu-list.ts b/apps/browser/src/autofill/overlay/inline-menu/pages/list/autofill-inline-menu-list.ts
-index ecd976c2d57cdd1c87d784de745611bd6675c166..6405cc42b4995852863439901e25cb57758fa8b6 100644
+index ecd976c2d57cdd1c87d784de745611bd6675c166..8c3c4eeb0c12f5a716fe0307611707adc3e9aa0a 100644
 --- a/apps/browser/src/autofill/overlay/inline-menu/pages/list/autofill-inline-menu-list.ts
 +++ b/apps/browser/src/autofill/overlay/inline-menu/pages/list/autofill-inline-menu-list.ts
 @@ -49,6 +49,7 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
@@ -1937,7 +2850,28 @@ index ecd976c2d57cdd1c87d784de745611bd6675c166..6405cc42b4995852863439901e25cb57
    private eventHandlersMemo: { [key: string]: EventListener } = {};
    private ciphers: InlineMenuCipherData[] = [];
    /** Non-null asserted. Set in buildInlineMenuList before any read. */
-@@ -664,7 +665,7 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
+@@ -70,7 +71,6 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
+   private lastPasskeysListItem?: HTMLLIElement;
+   private passkeysHeadingHeight = 0;
+   private lastPasskeysListItemHeight = 0;
+-  private ciphersListHeight = 0;
+   private isPasskeyAuthInProgress = false;
+   private authStatus: AuthenticationStatus = AuthenticationStatus.Locked;
+   private isInitialized = false;
+@@ -143,6 +143,12 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
+     if (!showAnimations) {
+       this.inlineMenuListContainer.classList.add("no-animations");
+     }
++    this.inlineMenuListContainer.addEventListener("keydown", (event) => {
++      if (!EventSecurity.isEventTrusted(event) || !["PageUp", "PageDown"].includes(event.code)) {
++        return;
++      }
++      this.focusEdge(event, event.code === "PageUp");
++    });
+     this.resizeObserver.observe(this.inlineMenuListContainer);
+ 
+     this.shadowDom.append(linkElement, this.inlineMenuListContainer);
+@@ -664,7 +670,7 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
      this.ciphers = this.getFilteredCiphersForTotpField(ciphers);
      this.currentCipherIndex = 0;
      this.showInlineMenuAccountCreation = showInlineMenuAccountCreation;
@@ -1946,7 +2880,7 @@ index ecd976c2d57cdd1c87d784de745611bd6675c166..6405cc42b4995852863439901e25cb57
  
      if (!this.ciphers?.length) {
        this.buildNoResultsInlineMenuList();
-@@ -688,6 +689,7 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
+@@ -688,6 +694,7 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
      this.toggleScrollClass();
  
      if (!this.showInlineMenuAccountCreation) {
@@ -1954,7 +2888,7 @@ index ecd976c2d57cdd1c87d784de745611bd6675c166..6405cc42b4995852863439901e25cb57
        return;
      }
  
-@@ -697,6 +699,40 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
+@@ -697,6 +704,42 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
      this.newItemButtonElement!.addEventListener(EVENTS.KEYUP, this.handleNewItemButtonKeyUpEvent);
    }
  
@@ -1976,7 +2910,7 @@ index ecd976c2d57cdd1c87d784de745611bd6675c166..6405cc42b4995852863439901e25cb57
 +    button.type = "button";
 +    button.tabIndex = -1;
 +    button.className = "vault-button";
-+    button.textContent = "Warden";
++    button.textContent = this.getTranslation("openWarden") || "Open Warden";
 +    const logo = document.createElement("img");
 +    logo.src = "../images/icon38.png";
 +    logo.width = logo.height = 18;
@@ -1990,12 +2924,14 @@ index ecd976c2d57cdd1c87d784de745611bd6675c166..6405cc42b4995852863439901e25cb57
 +    button.addEventListener(EVENTS.KEYUP, this.handleNewItemButtonKeyUpEvent);
 +    this.inlineMenuListContainer.appendChild(button);
 +    this.newItemButtonElement = button;
++    this.resizeObserver.unobserve(this.inlineMenuListContainer);
++    this.resizeObserver.observe(this.inlineMenuListContainer);
 +  }
 +
    private renderLitCipherList() {
      this.renderLit(
        InlineMenuCipherList({
-@@ -721,15 +757,20 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
+@@ -721,15 +764,20 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
              inlineMenuCipherId: cipher.id,
            }),
          onTotpPeriodElapsed: () => this.postMessageToParent({ command: "refreshOverlayCiphers" }),
@@ -2019,7 +2955,15 @@ index ecd976c2d57cdd1c87d784de745611bd6675c166..6405cc42b4995852863439901e25cb57
      this.newItemButtonElement = this.showInlineMenuAccountCreation
        ? (this.litHost?.querySelector<HTMLButtonElement>(
            "[data-testid='inline-menu-new-item-button']",
-@@ -804,7 +845,11 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
+@@ -759,7 +807,6 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
+     }
+ 
+     this.litCipherListScrollElement = scrollEl;
+-    this.ciphersListHeight = 0;
+     scrollEl.addEventListener(EVENTS.SCROLL, this.updateLitCiphersListOnScroll, { passive: true });
+   }
+ 
+@@ -804,7 +851,11 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
     * Clears and resets the inline menu list container.
     * Disconnect Lit first so ref cleanups run before the host
     */
@@ -2032,7 +2976,26 @@ index ecd976c2d57cdd1c87d784de745611bd6675c166..6405cc42b4995852863439901e25cb57
      if (this.inlineMenuListContainer) {
        if (this.litCipherListScrollElement) {
          this.litCipherListScrollElement.removeEventListener(
-@@ -1385,27 +1430,10 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
+@@ -1049,17 +1100,8 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
+     }
+   };
+ 
+-  /**
+-   * Determines whether the given scrollable element has been scrolled far enough
+-   * to warrant loading the next page of ciphers. Caches the element's height on
+-   * first use so subsequent calls avoid an extra layout read.
+-   */
+   private hasScrolledPastLoadThreshold(scrollElement: HTMLElement): boolean {
+-    if (!this.ciphersListHeight) {
+-      this.ciphersListHeight = scrollElement.offsetHeight;
+-    }
+-
+-    const scrollableHeight = scrollElement.scrollHeight - this.ciphersListHeight;
++    const scrollableHeight = scrollElement.scrollHeight - scrollElement.offsetHeight;
+     const scrollPercentage = (scrollElement.scrollTop / scrollableHeight) * 100;
+     return !Number.isNaN(scrollPercentage) && scrollPercentage >= 80;
+   }
+@@ -1385,28 +1427,18 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
        return;
      }
  
@@ -2044,27 +3007,34 @@ index ecd976c2d57cdd1c87d784de745611bd6675c166..6405cc42b4995852863439901e25cb57
 -      target?.focus();
 -      return;
 -    }
--
++    this.focusEdge(event, event.code === "ArrowDown");
++  };
+ 
 -    if (event.code === "ArrowDown") {
 -      const firstFillButton = this.ciphersList.firstElementChild?.querySelector(
 -        ".fill-cipher-button",
 -      ) as HTMLButtonElement;
 -      firstFillButton?.focus();
 -      return;
--    }
++  private focusEdge(event: KeyboardEvent, first: boolean) {
++    const buttons = this.inlineMenuListContainer.querySelectorAll<HTMLElement>(
++      "[data-fill-cipher], .fill-cipher-button",
++    );
++    if (buttons.length) {
++      event.preventDefault();
++      buttons[first ? 0 : buttons.length - 1].focus();
+     }
 -
 -    const lastFillButton = this.ciphersList.lastElementChild?.querySelector(
 -      ".fill-cipher-button",
 -    ) as HTMLButtonElement;
 -    lastFillButton?.focus();
-+    const buttons = this.inlineMenuListContainer.querySelectorAll<HTMLElement>(
-+      "[data-fill-cipher], .fill-cipher-button",
-+    );
-+    buttons[event.code === "ArrowDown" ? 0 : buttons.length - 1]?.focus();
-   };
+-  };
++  }
  
    /**
-@@ -1577,7 +1605,7 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
+    * Builds the button that facilitates viewing a cipher in the vault.
+@@ -1577,7 +1609,7 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
        }
      }
  
@@ -2073,7 +3043,7 @@ index ecd976c2d57cdd1c87d784de745611bd6675c166..6405cc42b4995852863439901e25cb57
        cipherIcon.append(buildSvgDomElement(globeIcon));
        return cipherIcon;
      }
-@@ -1623,6 +1651,10 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
+@@ -1623,6 +1655,10 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
      if (cipher.login?.totpField && cipher.login?.totp) {
        return this.buildTotpElement(cipher.login?.totp, cipher.login?.username, cipher.reprompt);
      }
@@ -2084,6 +3054,20 @@ index ecd976c2d57cdd1c87d784de745611bd6675c166..6405cc42b4995852863439901e25cb57
      const subTitleText = this.getSubTitleText(cipher);
      const cipherSubtitleElement = this.buildCipherSubtitleElement(subTitleText);
      if (cipherSubtitleElement) {
+@@ -1922,8 +1958,12 @@ export class AutofillInlineMenuList extends AutofillInlineMenuPageElement {
+         continue;
+       }
+ 
+-      const { height } = entry.contentRect;
++      let { height } = entry.contentRect;
+       this.toggleScrollClass(height);
++      const list = this.inlineMenuListContainer.querySelector<HTMLElement>('[role="list"]');
++      if (list && this.newItemButtonElement?.classList.contains("vault-button")) {
++        height += Math.min(270, list.scrollHeight) - list.clientHeight;
++      }
+       this.postMessageToParent({
+         command: "updateAutofillInlineMenuListHeight",
+         styles: { height: `${height}px` },
 diff --git a/apps/browser/src/autofill/overlay/inline-menu/pages/list/bootstrap-autofill-inline-menu-list.ts b/apps/browser/src/autofill/overlay/inline-menu/pages/list/bootstrap-autofill-inline-menu-list.ts
 index b46b208b0843bf34bc20a91f1b07f8f5bd819c4f..4b112b0feb244b8202f79cc371253b897b1a8f6f 100644
 --- a/apps/browser/src/autofill/overlay/inline-menu/pages/list/bootstrap-autofill-inline-menu-list.ts
@@ -2114,10 +3098,10 @@ index 3edd26f7a50cfa8b0ac3183bae5ff7035d0a4635..42d08af65747f1fb83a1b9d7c12fa25f
      <meta name="viewport" content="width=device-width,initial-scale=1" />
      <meta name="color-scheme" content="normal" />
 diff --git a/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/autofill-inline-menu-container.spec.ts b/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/autofill-inline-menu-container.spec.ts
-index e0a6e626b3c10a162258ae9b49fdbc21efed374d..9a453b72ccc8dc8753d4348aaa5337f6db71bbe3 100644
+index e0a6e626b3c10a162258ae9b49fdbc21efed374d..efea34faea7bea88decf26e155637a199996ad8a 100644
 --- a/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/autofill-inline-menu-container.spec.ts
 +++ b/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/autofill-inline-menu-container.spec.ts
-@@ -21,6 +21,46 @@ describe("AutofillInlineMenuContainer", () => {
+@@ -21,6 +21,44 @@ describe("AutofillInlineMenuContainer", () => {
    });
  
    describe("initializing the inline menu iframe", () => {
@@ -2142,7 +3126,6 @@ index e0a6e626b3c10a162258ae9b49fdbc21efed374d..9a453b72ccc8dc8753d4348aaa5337f6
 +            command: "updateAutofillInlineMenuListCiphers",
 +            portKey,
 +            ciphers: [{ id }],
-+            inlineMenuFilterIsActive: id === 2,
 +            authStatus: 2,
 +          },
 +          extensionOrigin,
@@ -2153,7 +3136,6 @@ index e0a6e626b3c10a162258ae9b49fdbc21efed374d..9a453b72ccc8dc8753d4348aaa5337f6
 +        expect.objectContaining({
 +          command: "initAutofillInlineMenuList",
 +          ciphers: [{ id: 2 }],
-+          inlineMenuFilterIsActive: true,
 +          authStatus: 1,
 +          token: expect.any(String),
 +        }),
@@ -2164,7 +3146,7 @@ index e0a6e626b3c10a162258ae9b49fdbc21efed374d..9a453b72ccc8dc8753d4348aaa5337f6
      it("sets the default iframe attributes to the message values", () => {
        const message = {
          command: "initAutofillInlineMenuList",
-@@ -146,14 +186,17 @@ describe("AutofillInlineMenuContainer", () => {
+@@ -146,14 +184,17 @@ describe("AutofillInlineMenuContainer", () => {
        expect(port.postMessage).not.toHaveBeenCalled();
      });
  
@@ -2189,7 +3171,7 @@ index e0a6e626b3c10a162258ae9b49fdbc21efed374d..9a453b72ccc8dc8753d4348aaa5337f6
      it("posts a message to the inline menu iframe from the parent", () => {
        const message = { command: "checkInlineMenuButtonFocused", portKey };
 diff --git a/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/autofill-inline-menu-container.ts b/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/autofill-inline-menu-container.ts
-index abf4b00d6c3065ba9be75d7062793b1bdbc6138a..ede40deba5956f54b317a475c9e9bb8df4a62fb9 100644
+index abf4b00d6c3065ba9be75d7062793b1bdbc6138a..6e9ec2795716791c6ff3fb3c907853aea025c54a 100644
 --- a/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/autofill-inline-menu-container.ts
 +++ b/apps/browser/src/autofill/overlay/inline-menu/pages/menu-container/autofill-inline-menu-container.ts
 @@ -27,6 +27,7 @@ const ALLOWED_BG_COMMANDS = new Set<string>([
@@ -2218,7 +3200,7 @@ index abf4b00d6c3065ba9be75d7062793b1bdbc6138a..ede40deba5956f54b317a475c9e9bb8d
      this.postMessageToInlineMenuPageUnsafe(initMessage);
    };
  
-@@ -165,6 +168,25 @@ export class AutofillInlineMenuContainer {
+@@ -165,6 +168,19 @@ export class AutofillInlineMenuContainer {
     * @param message - The message to post.
     */
    private postMessageToInlineMenuPage(message: AutofillInlineMenuContainerWindowMessage) {
@@ -2227,17 +3209,11 @@ index abf4b00d6c3065ba9be75d7062793b1bdbc6138a..ede40deba5956f54b317a475c9e9bb8d
 +      this.inlineMenuPageIframe &&
 +      message.command === "updateAutofillInlineMenuListCiphers"
 +    ) {
-+      const {
-+        ciphers,
-+        showInlineMenuAccountCreation,
-+        showPasskeysLabels,
-+        inlineMenuFilterIsActive,
-+      } = message;
++      const { ciphers, showInlineMenuAccountCreation, showPasskeysLabels } = message;
 +      this.pendingCiphers = {
 +        ciphers,
 +        showInlineMenuAccountCreation,
 +        showPasskeysLabels,
-+        inlineMenuFilterIsActive,
 +      };
 +      return;
 +    }
@@ -2285,14 +3261,106 @@ index f2e6c0fc50e843dd97b2b0d0baa5dd6e0659ea65..cdd5fa0eeceef058555a0ae9a732b300
        return;
      }
 diff --git a/apps/browser/src/autofill/services/autofill-overlay-content.service.spec.ts b/apps/browser/src/autofill/services/autofill-overlay-content.service.spec.ts
-index 92cc09b64dac6bc145646ea964afc18c7a6dee6a..ba21c73c22f4083261386290980927df63dfc11e 100644
+index 92cc09b64dac6bc145646ea964afc18c7a6dee6a..9990bdea9a7d32c6b5f88eadeb369d692a375c5c 100644
 --- a/apps/browser/src/autofill/services/autofill-overlay-content.service.spec.ts
 +++ b/apps/browser/src/autofill/services/autofill-overlay-content.service.spec.ts
-@@ -1169,6 +1169,70 @@ describe("AutofillOverlayContentService", () => {
+@@ -12,6 +12,7 @@ import AutofillInit from "../content/autofill-init";
+ import { AutofillFieldQualifier } from "../enums/autofill-field.enums";
+ import {
+   AutofillOverlayElement,
++  InlineMenuAccountCreationFieldType,
+   InlineMenuFillTypes,
+   MAX_SUB_FRAME_DEPTH,
+   RedirectFocusDirection,
+@@ -409,23 +410,16 @@ describe("AutofillOverlayContentService", () => {
+           expect(handleOverlayRepositionEventSpy).not.toHaveBeenCalled();
+         });
+ 
+-        it("opens the overlay list and focuses it after a delay if it is not visible when the `ArrowDown` key is pressed", async () => {
+-          jest.useFakeTimers();
++        it("requests keyboard focus on open without a fixed delay", async () => {
+           autofillOverlayContentService["mostRecentlyFocusedField"] = autofillFieldElement;
+           jest
+             .spyOn(autofillOverlayContentService as any, "isInlineMenuListVisible")
+             .mockResolvedValue(false);
+-
+           autofillFieldElement.dispatchEvent(new KeyboardEvent("keyup", { code: "ArrowDown" }));
+           await flushPromises();
+-
+           expect(sendExtensionMessageSpy).toHaveBeenCalledWith("openAutofillInlineMenu", {
+             isOpeningFullInlineMenu: true,
+           });
+-          expect(sendExtensionMessageSpy).not.toHaveBeenCalledWith("focusAutofillInlineMenuList");
+-
+-          jest.advanceTimersByTime(150);
+-
+           expect(sendExtensionMessageSpy).toHaveBeenCalledWith("focusAutofillInlineMenuList");
+         });
+ 
+@@ -528,7 +522,30 @@ describe("AutofillOverlayContentService", () => {
+           );
+         });
+ 
+-        it("Closes the inline menu list and does not re-open the inline menu if the field has a value", async () => {
++        it("distinguishes a site default from rapid edits, backspace and clearing", async () => {
++          const field = autofillFieldElement as HTMLInputElement;
++          field.value = "prefilled";
++          await autofillOverlayContentService.setupOverlayListeners(
++            autofillFieldElement,
++            autofillFieldData,
++            pageDetailsMock,
++          );
++          Object.defineProperty(document, "activeElement", { value: field, writable: true });
++          field.focus();
++          await flushPromises();
++          expect(autofillOverlayContentService["focusedFieldData"]?.usernamePrefix).toBe("");
++          for (const value of ["A", "AL", "ALx", "AL", ""]) {
++            field.value = value;
++            field.dispatchEvent(new InputEvent("input"));
++            expect(sendExtensionMessageSpy).toHaveBeenCalledWith("openAutofillInlineMenu", {
++              usernamePrefix: value,
++              focusedFieldOpid: autofillFieldData.opid,
++            });
++            sendExtensionMessageSpy.mockClear();
++          }
++        });
++
++        it("does not turn an unfocused input into a username query", async () => {
+           (autofillFieldElement as HTMLInputElement).value = "test";
+ 
+           await autofillOverlayContentService.setupOverlayListeners(
+@@ -543,7 +560,10 @@ describe("AutofillOverlayContentService", () => {
+             overlayElement: AutofillOverlayElement.List,
+             forceCloseInlineMenu: true,
+           });
+-          expect(sendExtensionMessageSpy).not.toHaveBeenCalledWith("openAutofillInlineMenu");
++          expect(sendExtensionMessageSpy).not.toHaveBeenCalledWith(
++            "openAutofillInlineMenu",
++            expect.objectContaining({ usernamePrefix: expect.any(String) }),
++          );
+         });
+ 
+         it("opens the inline menu if the field does not have a value", async () => {
+@@ -1169,6 +1189,85 @@ describe("AutofillOverlayContentService", () => {
            });
          });
  
-+        it("starts every field measurement together and reuses the focused result", async () => {
++        it("only measures the focused input for logins", async () => {
++          const service = autofillOverlayContentService;
++          const measure = jest
++            .spyOn(service as any, "getMostRecentlyFocusedFieldRects")
++            .mockResolvedValue({ left: 12 });
++          service["formFieldElements"].set(autofillFieldElement, autofillFieldData);
++          service["formFieldElements"].set(
++            document.getElementById("password-field") as ElementWithOpId<FormFieldElement>,
++            createAutofillFieldMock({ opid: "password-field" }),
++          );
++          await service["updateMostRecentlyFocusedField"](autofillFieldElement);
++          expect(measure).toHaveBeenCalledTimes(1);
++        });
++
++        it("starts verification code field measurements together and reuses the focused result", async () => {
++          autofillFieldData.accountCreationFieldType = InlineMenuAccountCreationFieldType.Totp;
 +          const service = autofillOverlayContentService;
 +          const other = document.getElementById(
 +            "password-field",
@@ -2359,7 +3427,7 @@ index 92cc09b64dac6bc145646ea964afc18c7a6dee6a..ba21c73c22f4083261386290980927df
          it("updates the most recently focused field", async () => {
            await autofillOverlayContentService.setupOverlayListeners(
              autofillFieldElement,
-@@ -2078,7 +2142,10 @@ describe("AutofillOverlayContentService", () => {
+@@ -2078,7 +2177,10 @@ describe("AutofillOverlayContentService", () => {
          globalThis.dispatchEvent(new Event(repositionEvent));
          await flushPromises();
  
@@ -2371,22 +3439,128 @@ index 92cc09b64dac6bc145646ea964afc18c7a6dee6a..ba21c73c22f4083261386290980927df
        });
      });
    });
+@@ -3118,7 +3220,6 @@ describe("AutofillOverlayContentService", () => {
+     });
+ 
+     it("clears all existing timeouts", () => {
+-      autofillOverlayContentService["focusInlineMenuListTimeout"] = setTimeout(jest.fn(), 100);
+       autofillOverlayContentService["closeInlineMenuOnRedirectTimeout"] = setTimeout(
+         jest.fn(),
+         100,
+@@ -3126,9 +3227,6 @@ describe("AutofillOverlayContentService", () => {
+ 
+       autofillOverlayContentService.destroy();
+ 
+-      expect(clearTimeout).toHaveBeenCalledWith(
+-        autofillOverlayContentService["focusInlineMenuListTimeout"],
+-      );
+       expect(clearTimeout).toHaveBeenCalledWith(
+         autofillOverlayContentService["closeInlineMenuOnRedirectTimeout"],
+       );
 diff --git a/apps/browser/src/autofill/services/autofill-overlay-content.service.ts b/apps/browser/src/autofill/services/autofill-overlay-content.service.ts
-index 4b3e03ac4b5774639284b0938ae67e5f2ba61780..89985ae5ac04d0b292e6d29573f64124b9b4023a 100644
+index 4b3e03ac4b5774639284b0938ae67e5f2ba61780..c9cb30b3469bfd0ef5ff1da6d99ca834da4c0d37 100644
 --- a/apps/browser/src/autofill/services/autofill-overlay-content.service.ts
 +++ b/apps/browser/src/autofill/services/autofill-overlay-content.service.ts
-@@ -831,7 +831,9 @@ export class AutofillOverlayContentService implements AutofillOverlayContentServ
+@@ -85,7 +85,7 @@ export class AutofillOverlayContentService implements AutofillOverlayContentServ
+   private mostRecentlyFocusedField: ElementWithOpId<FormFieldElement> | null = null;
+   private focusedFieldData: FocusedFieldData | null = null;
+   private closeInlineMenuOnRedirectTimeout: number | NodeJS.Timeout | null = null;
+-  private focusInlineMenuListTimeout: number | NodeJS.Timeout | null = null;
++  private editedUsernames = new WeakMap<Element, string>();
+   private eventHandlersMemo: { [key: string]: EventListener } = {};
+   private readonly extensionMessageHandlers: AutofillOverlayContentExtensionMessageHandlers = {
+     addNewVaultItemFromOverlay: ({ message }) => this.addNewVaultItem(message),
+@@ -222,7 +222,6 @@ export class AutofillOverlayContentService implements AutofillOverlayContentServ
+       formFieldElement.removeEventListener(EVENTS.BLUR, this.handleFormFieldBlurEvent);
+       formFieldElement.removeEventListener(EVENTS.KEYUP, this.handleFormFieldKeyupEventAsListener);
+     });
+-    this.clearFocusInlineMenuListTimeout();
+     this.clearCloseInlineMenuOnRedirectTimeout();
+ 
+     // Clear caches so that message handlers that arrive while monitoring is stopped
+@@ -820,27 +819,36 @@ export class AutofillOverlayContentService implements AutofillOverlayContentServ
+     }
+   };
+ 
+-  /**
+-   * Triggers a focus of the inline menu list, if it is visible. If the list is not visible,
+-   * the inline menu will be opened and the list will be focused after a short delay. Ensures
+-   * that the inline menu list is focused when the user presses the down arrow key.
+-   */
+   private async focusInlineMenuList() {
+-    if (this.mostRecentlyFocusedField && !(await this.isInlineMenuListVisible())) {
+-      if (isReadonlyOrDisabledFormFieldElement(this.mostRecentlyFocusedField)) {
++    const field = this.mostRecentlyFocusedField;
++    if (field && !(await this.isInlineMenuListVisible())) {
++      if (
++        field !== this.mostRecentlyFocusedField ||
++        isReadonlyOrDisabledFormFieldElement(field) ||
++        !(await this.updateMostRecentlyFocusedField(field))
++      ) {
          return;
        }
-       this.clearFocusInlineMenuListTimeout();
+-      this.clearFocusInlineMenuListTimeout();
 -      await this.updateMostRecentlyFocusedField(this.mostRecentlyFocusedField);
-+      if (!(await this.updateMostRecentlyFocusedField(this.mostRecentlyFocusedField))) {
-+        return;
-+      }
        await this.sendExtensionMessage("openAutofillInlineMenu", { isOpeningFullInlineMenu: true });
-       this.focusInlineMenuListTimeout = globalThis.setTimeout(
-         () => this.sendExtensionMessage("focusAutofillInlineMenuList"),
-@@ -1051,8 +1053,9 @@ export class AutofillOverlayContentService implements AutofillOverlayContentServ
+-      this.focusInlineMenuListTimeout = globalThis.setTimeout(
+-        () => this.sendExtensionMessage("focusAutofillInlineMenuList"),
+-        125,
+-      );
+-      return;
+     }
++    if (field === this.mostRecentlyFocusedField) {
++      void this.sendExtensionMessage("focusAutofillInlineMenuList");
++    }
++  }
+ 
+-    void this.sendExtensionMessage("focusAutofillInlineMenuList");
++  private isLoginUsername(
++    field: ElementWithOpId<FormFieldElement>,
++  ): field is ElementWithOpId<HTMLInputElement> {
++    const data = this.formFieldElements.get(field);
++    return (
++      field instanceof HTMLInputElement &&
++      ["text", "email", "tel", "number"].includes(field.type) &&
++      data?.inlineMenuFillType === CipherType.Login &&
++      !data.showPasskeys &&
++      data.accountCreationFieldType !== InlineMenuAccountCreationFieldType.Totp &&
++      (data.fieldQualifier === AutofillFieldQualifier.username ||
++        this.inlineMenuFieldQualificationService.isUsernameField(data))
++    );
+   }
+ 
+   /**
+@@ -849,8 +857,28 @@ export class AutofillOverlayContentService implements AutofillOverlayContentServ
+    * @param formFieldElement - The form field element that triggered the input event.
+    */
+   private handleFormFieldInputEvent = (formFieldElement: ElementWithOpId<FormFieldElement>) => {
++    const fallback = debounce(() => this.triggerFormFieldInput(formFieldElement), 100, true);
+     return this.useEventHandlersMemo(
+-      debounce(() => this.triggerFormFieldInput(formFieldElement), 100, true),
++      (event) => {
++        if (
++          !EventSecurity.isEventTrusted(event) ||
++          !this.isLoginUsername(formFieldElement) ||
++          this.getRootNodeActiveElement(formFieldElement) !== formFieldElement ||
++          isReadonlyOrDisabledFormFieldElement(formFieldElement)
++        ) {
++          this.editedUsernames.delete(formFieldElement);
++          fallback();
++          return;
++        }
++        this.storeModifiedFormElement(formFieldElement);
++        if (!(event as InputEvent).isComposing) {
++          this.editedUsernames.set(formFieldElement, formFieldElement.value);
++          void this.sendExtensionMessage("openAutofillInlineMenu", {
++            usernamePrefix: formFieldElement.value,
++            focusedFieldOpid: this.formFieldElements.get(formFieldElement)?.opid,
++          });
++        }
++      },
+       this.getFormFieldHandlerMemoIndex(formFieldElement, EVENTS.INPUT),
+     );
+   };
+@@ -1051,8 +1079,9 @@ export class AutofillOverlayContentService implements AutofillOverlayContentServ
      }
  
      await this.updateIsFieldCurrentlyFocused(true);
@@ -2398,7 +3572,7 @@ index 4b3e03ac4b5774639284b0938ae67e5f2ba61780..89985ae5ac04d0b292e6d29573f64124
    }
  
    /**
-@@ -1078,13 +1081,24 @@ export class AutofillOverlayContentService implements AutofillOverlayContentServ
+@@ -1078,14 +1107,28 @@ export class AutofillOverlayContentService implements AutofillOverlayContentServ
        !elementIsFillableFormField(formFieldElement) ||
        elementIsSelectElement(formFieldElement)
      ) {
@@ -2411,23 +3585,34 @@ index 4b3e03ac4b5774639284b0938ae67e5f2ba61780..89985ae5ac04d0b292e6d29573f64124
 -    const { width, height, top, left } =
 -      await this.getMostRecentlyFocusedFieldRects(formFieldElement);
 +    const focusedRect = this.getMostRecentlyFocusedFieldRects(formFieldElement);
-+    const allFieldsRect = await Promise.all(
-+      Array.from(this.formFieldElements, async ([field, data]) => ({
-+        ...data,
-+        rect: await (field === formFieldElement
-+          ? focusedRect
-+          : this.getMostRecentlyFocusedFieldRects(field)),
-+      })),
-+    );
+     const autofillFieldData = this.formFieldElements.get(formFieldElement);
++    const allFieldsRect =
++      autofillFieldData?.accountCreationFieldType === InlineMenuAccountCreationFieldType.Totp
++        ? await Promise.all(
++            Array.from(this.formFieldElements, async ([field, data]) => ({
++              ...data,
++              rect: await (field === formFieldElement
++                ? focusedRect
++                : this.getMostRecentlyFocusedFieldRects(field)),
++            })),
++          )
++        : undefined;
 +    const { width, height, top, left } = await focusedRect;
 +    if (this.mostRecentlyFocusedField !== formFieldElement) {
 +      return false;
 +    }
-     const autofillFieldData = this.formFieldElements.get(formFieldElement);
  
      this.focusedFieldData = {
-@@ -1097,18 +1111,11 @@ export class AutofillOverlayContentService implements AutofillOverlayContentServ
+       focusedFieldStyles: { paddingRight, paddingLeft },
+@@ -1095,20 +1138,18 @@ export class AutofillOverlayContentService implements AutofillOverlayContentServ
+       accountCreationFieldType: autofillFieldData?.accountCreationFieldType,
+       focusedFieldForm: autofillFieldData?.form ?? undefined,
        focusedFieldOpid: autofillFieldData?.opid,
++      usernamePrefix: this.isLoginUsername(formFieldElement)
++        ? this.editedUsernames.get(formFieldElement) === formFieldElement.value
++          ? formFieldElement.value
++          : ""
++        : undefined,
      };
  
 -    const allFields = this.formFieldElements;
@@ -2446,7 +3631,7 @@ index 4b3e03ac4b5774639284b0938ae67e5f2ba61780..89985ae5ac04d0b292e6d29573f64124
    }
  
    /**
-@@ -1847,7 +1854,9 @@ export class AutofillOverlayContentService implements AutofillOverlayContentServ
+@@ -1847,7 +1888,9 @@ export class AutofillOverlayContentService implements AutofillOverlayContentServ
            event.target instanceof Element &&
            eventTargetContainsFocusedField(event.target))
        ) {
@@ -2457,6 +3642,22 @@ index 4b3e03ac4b5774639284b0938ae67e5f2ba61780..89985ae5ac04d0b292e6d29573f64124
        }
        currentScrollY = scrollY;
        currentScrollX = scrollX;
+@@ -1976,15 +2019,6 @@ export class AutofillOverlayContentService implements AutofillOverlayContentServ
+     );
+   }
+ 
+-  /**
+-   * Clears the timeout that triggers a debounced focus of the inline menu list.
+-   */
+-  private clearFocusInlineMenuListTimeout() {
+-    if (this.focusInlineMenuListTimeout) {
+-      globalThis.clearTimeout(this.focusInlineMenuListTimeout);
+-    }
+-  }
+-
+   /**
+    * Clears the timeout that triggers the closing of the inline menu on a focus redirection.
+    */
 diff --git a/apps/browser/src/autofill/services/autofill.service.spec.ts b/apps/browser/src/autofill/services/autofill.service.spec.ts
 index 756b8de4e81a06bb20748ae7947d75cd4fc389b9..7ca53d84c457a7b5470937587c3a2d620f050793 100644
 --- a/apps/browser/src/autofill/services/autofill.service.spec.ts

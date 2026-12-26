@@ -12,14 +12,10 @@ html.browser_chrome {
 
 html.browser_chrome:not(.body-full) {
   scrollbar-width: none;
-  background: var(--color-bg-secondary);
+  background: var(--color-bg-primary);
 
   body {
     border-radius: 14px;
-  }
-
-  &.theme_dark {
-    background: #141518;
   }
 
   app-root > #loading {
@@ -103,7 +99,7 @@ html.browser_chrome:not(.body-full) {
   --color-secondary-500: 154 160 166;
   --color-secondary-600: 189 193 198;
   --color-secondary-700: 218 220 224;
-  --color-bg-primary: #1b1c1f;
+  --color-bg-primary: #202124;
   --color-bg-secondary: #303134;
   --color-bg-tertiary: #232428;
   --color-bg-quaternary: #3c4043;
@@ -117,7 +113,7 @@ html.browser_chrome:not(.body-full) {
   --color-fg-body-subtle: #bdc1c6;
   --color-text-main: 232 234 237;
   --color-text-muted: 189 193 198;
-  --color-background: 27 28 31;
+  --color-background: 32 33 36;
   --color-background-alt: 35 36 40;
   --color-background-alt2: 48 49 52;
 }

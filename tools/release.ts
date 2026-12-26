@@ -64,6 +64,9 @@ export function localize(labels: Labels, english: boolean) {
       labels[key].message = labels[key].message.replaceAll("Bitwarden", name);
     }
   }
+  if (english || labels.openExtension) {
+    labels.openWarden = english ? { message: "Open Warden" } : labels.openExtension;
+  }
   if (english) {
     labels.permitCipherDetailsDescription.message =
       "Warden sends site hostnames to your configured icons service for website icons. To find password change pages, it sends the site origin (scheme, host and port), without paths, queries or fragments.";

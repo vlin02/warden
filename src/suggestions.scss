@@ -1,5 +1,10 @@
 @use "../../../../shared/styles/variables" as *;
 
+html:is(.theme_light, .theme_dark) {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .inline-menu-list-container {
   --paper: #{$background-color-light};
   --ink: #{$text-color-light};
@@ -31,13 +36,9 @@
     }
 
     &:has(.vault-button) [role="list"] {
-      max-height: 108px;
-      &:has([data-cipher-heading], .inline-menu-list-heading) {
-        max-height: 136px;
-      }
-      scrollbar-width: thin;
+      max-height: max(54px, 100vh - 40px);
+      scrollbar-width: auto;
       overflow-y: auto;
-      overscroll-behavior: contain;
     }
 
     :is(.inline-menu-list-actions-item, [data-cipher-item]) {

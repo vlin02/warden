@@ -863,10 +863,10 @@ index 0d0d2bb017d424d7c0d792bc8e2277055256a164..e0c85b1b6511fe9bbf295b476c5d9cd1
        </span>
        <i class="bwi bwi-fw bwi-sm bwi-angle-down" aria-hidden="true"></i>
 diff --git a/apps/browser/src/autofill/popup/fido2/fido2.component.html b/apps/browser/src/autofill/popup/fido2/fido2.component.html
-index d1e5b4e3b846313057d22ca94e025f40f1b6230e..f69fdd895496b6f6932b4f521765de25eae1c86f 100644
+index d1e5b4e3b846313057d22ca94e025f40f1b6230e..5bfb1ad29253f8880f1a221716822da9def1b894 100644
 --- a/apps/browser/src/autofill/popup/fido2/fido2.component.html
 +++ b/apps/browser/src/autofill/popup/fido2/fido2.component.html
-@@ -1,148 +1,125 @@
+@@ -1,148 +1,128 @@
 -@if (data$ | async; as data) {
 -  <popup-page>
 -    <popup-header
@@ -908,7 +908,7 @@ index d1e5b4e3b846313057d22ca94e025f40f1b6230e..f69fdd895496b6f6932b4f521765de25
 +            (click)="addCipher()"
 +            startIcon="bwi-plus"
 +          >
-+            {{ "new" | i18n }}
++            {{ "newLogin" | i18n }}
 +          </button>
 +        }
 +      </header>
@@ -918,9 +918,12 @@ index d1e5b4e3b846313057d22ca94e025f40f1b6230e..f69fdd895496b6f6932b4f521765de25
 +          autocomplete="off"
 +          id="search"
 +          [placeholder]="'searchVault' | i18n"
-+          (ngModelChange)="search()"
-+          [(ngModel)]="searchText"
++          [ngModel]="searchText"
++          (ngModelChange)="search($event)"
 +        ></bit-search>
++      }
++      @if (saveFailed) {
++        <p role="alert">{{ "unexpectedError" | i18n }}</p>
 +      }
 +      @if (excluded) {
 +        <p role="status">{{ "passkeyAlreadyExists" | i18n }}</p>
@@ -982,7 +985,7 @@ index d1e5b4e3b846313057d22ca94e025f40f1b6230e..f69fdd895496b6f6932b4f521765de25
 -          (click)="addCipher()"
 -          slot="end"
 -          startIcon="bwi-plus"
-+          (click)="searching ? clearSearch() : saveNewLogin()"
++          (click)="searching ? search('') : saveNewLogin()"
 +          [loading]="loading"
          >
 -          {{ "new" | i18n }}
@@ -1131,10 +1134,10 @@ index d1e5b4e3b846313057d22ca94e025f40f1b6230e..f69fdd895496b6f6932b4f521765de25
  }
 diff --git a/apps/browser/src/autofill/popup/fido2/fido2.component.spec.ts b/apps/browser/src/autofill/popup/fido2/fido2.component.spec.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..df593939a03b02c8600befac7e9749561ce8e9d4
+index 0000000000000000000000000000000000000000..d29a10d830061a2acf5432fc547f66c322e76e58
 --- /dev/null
 +++ b/apps/browser/src/autofill/popup/fido2/fido2.component.spec.ts
-@@ -0,0 +1,196 @@
+@@ -0,0 +1,231 @@
 +import { CommonModule } from "@angular/common";
 +import { NO_ERRORS_SCHEMA } from "@angular/core";
 +import { TestBed } from "@angular/core/testing";
@@ -1215,17 +1218,21 @@ index 0000000000000000000000000000000000000000..df593939a03b02c8600befac7e974956
 +  TestBed.configureTestingModule({
 +    imports: [Fido2Component],
 +    providers: [
-+      ...[
-+        Router,
-+        LogService,
-+        SearchService,
-+        DialogService,
-+        PasswordRepromptService,
-+        PlatformUtilsService,
-+      ].map((provide) => ({ provide, useValue: {} })),
++      ...[Router, DialogService, PasswordRepromptService, PlatformUtilsService].map((provide) => ({
++        provide,
++        useValue: {},
++      })),
 +      {
 +        provide: ActivatedRoute,
 +        useValue: { queryParams: of(params), queryParamMap: of(convertToParamMap(params)) },
++      },
++      { provide: LogService, useValue: { error: jest.fn() } },
++      {
++        provide: SearchService,
++        useValue: {
++          isSearchable: async (query: string) => query.length >= 2,
++          searchCiphers: async () => entries,
++        },
 +      },
 +      { provide: AccountService, useValue: { activeAccount$: of({ id: "user" }) } },
 +      {
@@ -1235,6 +1242,7 @@ index 0000000000000000000000000000000000000000..df593939a03b02c8600befac7e974956
 +      {
 +        provide: CipherService,
 +        useValue: {
++          createWithServer: jest.fn(),
 +          get: async () => login,
 +          decrypt: async () => login,
 +          getAllDecrypted: async () => entries,
@@ -1258,8 +1266,7 @@ index 0000000000000000000000000000000000000000..df593939a03b02c8600befac7e974956
 +  const sheet = fixture.componentInstance;
 +  sheet["abort"] = jest.fn();
 +  sheet["handleCipherItemSelect"] = jest.fn();
-+  sheet["saveNewLogin"] = jest.fn();
-+  sheet["clearSearch"] = jest.fn();
++  jest.spyOn(sheet as any, "saveNewLogin");
 +  fixture.detectChanges();
 +  const root = fixture.nativeElement as HTMLElement;
 +  async function receive(message: BrowserFido2Message) {
@@ -1318,8 +1325,8 @@ index 0000000000000000000000000000000000000000..df593939a03b02c8600befac7e974956
 +  sheet["searchText"] = "missing";
 +  fixture.detectChanges();
 +  root.querySelector<HTMLButtonElement>(".passkey-sheet > button")!.click();
-+  expect(sheet["clearSearch"]).toHaveBeenCalled();
-+  sheet["searchText"] = "";
++  expect(sheet["searchText"]).toBe("");
++  jest.mocked(sheet["saveNewLogin"]).mockResolvedValueOnce(undefined);
 +  fixture.detectChanges();
 +  root.querySelector<HTMLButtonElement>(".passkey-sheet > button")!.click();
 +  expect(sheet["saveNewLogin"]).toHaveBeenCalled();
@@ -1331,8 +1338,39 @@ index 0000000000000000000000000000000000000000..df593939a03b02c8600befac7e974956
 +  expect(root.querySelector(".passkey-row strong")?.textContent?.trim()).toBe("test@example.com");
 +  expect(root.querySelector("h2")?.textContent).toContain("chooseCipherForPasskeySave");
 +});
++
++it("restores only eligible site matches after clearing registration search", async () => {
++  const { sheet, receive } = setup();
++  await receive({ ...register, userHandle: "different" });
++  expect(sheet["displayedCiphers"]).toHaveLength(0);
++  await sheet["search"]("shop");
++  expect(sheet["displayedCiphers"]).toHaveLength(1);
++  await sheet["search"]("s ");
++  expect(sheet["displayedCiphers"]).toHaveLength(0);
++  const pending = sheet["search"]("shop");
++  await sheet["search"]("");
++  await pending;
++  expect(sheet["displayedCiphers"]).toHaveLength(0);
++});
++it("keeps failed passkey saves retryable and confirms only a saved ID", async () => {
++  const { sheet, receive } = setup(true);
++  await receive(register);
++  const create = jest.mocked(TestBed.inject(CipherService).createWithServer);
++  create
++    .mockRejectedValueOnce(new Error("offline"))
++    .mockResolvedValueOnce({ id: "" } as any)
++    .mockResolvedValueOnce({ id: "created" } as any);
++  const send = jest.spyOn(sheet as any, "send");
++  await Promise.all([sheet["saveNewLogin"](), sheet["saveNewLogin"]()]);
++  expect(create).toHaveBeenCalledTimes(1);
++  expect(sheet["saveFailed"]).toBe(true);
++  await sheet["saveNewLogin"]();
++  expect(send).not.toHaveBeenCalled();
++  await sheet["saveNewLogin"]();
++  expect(send).toHaveBeenCalledWith(expect.objectContaining({ cipherId: "created" }));
++});
 diff --git a/apps/browser/src/autofill/popup/fido2/fido2.component.ts b/apps/browser/src/autofill/popup/fido2/fido2.component.ts
-index 2a7439674fe8dc5e7a2be9a45ce6afc9f9612bbd..82d8a68b881aa0048c461ded0fc76de046040d3d 100644
+index 2a7439674fe8dc5e7a2be9a45ce6afc9f9612bbd..e4d050e1219c735f94c530a9ef444a29c5fa9772 100644
 --- a/apps/browser/src/autofill/popup/fido2/fido2.component.ts
 +++ b/apps/browser/src/autofill/popup/fido2/fido2.component.ts
 @@ -16,12 +16,11 @@ import {
@@ -1424,15 +1462,18 @@ index 2a7439674fe8dc5e7a2be9a45ce6afc9f9612bbd..82d8a68b881aa0048c461ded0fc76de0
 +  protected data$!: Observable<BrowserFido2Message>;
 +  protected requestingHost?: string;
    protected displayedCiphers: CipherView[] = [];
-   protected equivalentDomains: Set<string> = new Set();
-   protected equivalentDomainsURL: string | undefined = undefined;
+-  protected equivalentDomains: Set<string> = new Set();
+-  protected equivalentDomainsURL: string | undefined = undefined;
++  private siteMatches: CipherView[] = [];
++  protected saveFailed = false;
    protected loading = false;
 -  protected noResultsIcon = NoResults;
 -  protected passkeyAction: PasskeyActionValue = PasskeyActions.Register;
 -  protected PasskeyActions = PasskeyActions;
 -  protected hasSearched = false;
-   protected searchText: string | null = null;
+-  protected searchText: string | null = null;
 -  protected searchTypeSearch = false;
++  protected searchText = "";
    protected senderTabId: string | undefined = undefined;
    protected sessionId: string | undefined = undefined;
 -  protected showNewPasskeyButton: boolean = false;
@@ -1463,7 +1504,7 @@ index 2a7439674fe8dc5e7a2be9a45ce6afc9f9612bbd..82d8a68b881aa0048c461ded0fc76de0
            // For a 'NewSessionCreatedRequest', abort if it doesn't belong to the current session.
            if (
              message.type === BrowserFido2MessageTypes.NewSessionCreatedRequest &&
-@@ -180,7 +144,13 @@ export class Fido2Component implements OnInit, OnDestroy {
+@@ -180,8 +144,16 @@ export class Fido2Component implements OnInit, OnDestroy {
        });
  
      this.data$ = this.message$.pipe(
@@ -1476,9 +1517,18 @@ index 2a7439674fe8dc5e7a2be9a45ce6afc9f9612bbd..82d8a68b881aa0048c461ded0fc76de0
 +          message?.type === BrowserFido2MessageTypes.InformCredentialNotFoundRequest,
 +      ),
        concatMap(async (message) => {
++        this.searchText = "";
++        this.saveFailed = false;
          switch (message.type) {
            case BrowserFido2MessageTypes.ConfirmNewCredentialRequest: {
-@@ -205,12 +175,6 @@ export class Fido2Component implements OnInit, OnDestroy {
+             if (this.url == null) {
+@@ -200,17 +172,12 @@ export class Fido2Component implements OnInit, OnDestroy {
+               await this.fillCipherPolicy.ciphers(activeUserId, CipherUse.PasskeyRegistration)
+             ).filter((cipher) => cipher.type === CipherType.Login && !cipher.isDeleted);
+ 
+-            this.displayedCiphers = this.ciphers.filter(
++            this.siteMatches = this.ciphers.filter(
+               (cipher) =>
                  cipher.login.matchesUri(url, equivalentDomains) &&
                  Fido2Utils.cipherHasNoOtherPasskeys(cipher, message.userHandle),
              );
@@ -1488,10 +1538,11 @@ index 2a7439674fe8dc5e7a2be9a45ce6afc9f9612bbd..82d8a68b881aa0048c461ded0fc76de0
 -            // @TODO fix new cipher creation for other fido2 registration message types and remove `showNewPasskeyButton` from the template
 -            this.showNewPasskeyButton = true;
 -
++            this.displayedCiphers = this.siteMatches;
              break;
            }
  
-@@ -226,9 +190,6 @@ export class Fido2Component implements OnInit, OnDestroy {
+@@ -226,9 +193,6 @@ export class Fido2Component implements OnInit, OnDestroy {
              );
  
              this.displayedCiphers = [...this.ciphers];
@@ -1501,7 +1552,7 @@ index 2a7439674fe8dc5e7a2be9a45ce6afc9f9612bbd..82d8a68b881aa0048c461ded0fc76de0
              break;
            }
  
-@@ -245,23 +206,11 @@ export class Fido2Component implements OnInit, OnDestroy {
+@@ -245,23 +209,11 @@ export class Fido2Component implements OnInit, OnDestroy {
              );
  
              this.displayedCiphers = [...this.ciphers];
@@ -1526,15 +1577,173 @@ index 2a7439674fe8dc5e7a2be9a45ce6afc9f9612bbd..82d8a68b881aa0048c461ded0fc76de0
        }),
  
        takeUntil(this.destroy$),
-@@ -412,7 +361,6 @@ export class Fido2Component implements OnInit, OnDestroy {
-   protected async search() {
-     const userId = await firstValueFrom(getUserId(this.accountService.activeAccount$));
+@@ -324,26 +276,35 @@ export class Fido2Component implements OnInit, OnDestroy {
  
+   protected async saveNewLogin() {
+     const data = this.message$.value;
++    if (
++      this.loading ||
++      !this.sessionId ||
++      !this.url ||
++      data?.type !== BrowserFido2MessageTypes.ConfirmNewCredentialRequest
++    ) {
++      return;
++    }
+ 
+-    if (data?.type === BrowserFido2MessageTypes.ConfirmNewCredentialRequest) {
+-      const name = data.credentialName || data.rpId;
+-      // TODO: Revert to check for user verification once user verification for passkeys is approved for production.
+-      // PM-4577 - https://github.com/bitwarden/clients/pull/8746
+-      await this.createNewCipher(name, data.userName);
+-
+-      if (this.sessionId == null || this.cipher == null) {
+-        return;
++    this.loading = true;
++    this.saveFailed = false;
++    try {
++      const userId = await firstValueFrom(this.accountService.activeAccount$.pipe(getUserId));
++      const cipher = this.buildCipher(data.credentialName || data.rpId, data.userName, this.url);
++      const { id } = await this.cipherService.createWithServer(cipher, userId);
++      if (!id) {
++        throw new Error("Missing saved login ID");
+       }
+-      // We are bypassing user verification pending approval.
+       this.send({
+         sessionId: this.sessionId,
+-        cipherId: this.cipher.id,
++        cipherId: id,
+         type: BrowserFido2MessageTypes.ConfirmNewCredentialResponse,
+         userVerified: data.userVerification,
+       });
++    } catch (error) {
++      this.logService.error(error);
++      this.loading = false;
++      this.saveFailed = true;
+     }
+-
+-    this.loading = true;
+   }
+ 
+   async handleCipherItemSelect(item: CipherView) {
+@@ -378,52 +339,17 @@ export class Fido2Component implements OnInit, OnDestroy {
+     return;
+   }
+ 
+-  async getEquivalentDomains(): Promise<Set<string>> {
+-    if (this.url == null) {
+-      return this.equivalentDomains;
+-    }
+-    if (this.equivalentDomainsURL !== this.url) {
+-      this.equivalentDomainsURL = this.url;
+-      this.equivalentDomains = await firstValueFrom(
+-        this.domainSettingsService.getUrlEquivalentDomains(this.url),
+-      );
+-    }
+-
+-    return this.equivalentDomains;
+-  }
+-
+-  async clearSearch() {
+-    this.searchText = "";
+-    await this.setDisplayedCiphersToAllDomainMatch();
+-  }
+-
+-  protected async setDisplayedCiphersToAllDomainMatch() {
+-    if (this.url == null) {
+-      this.displayedCiphers = [...this.ciphers];
+-      return;
++  protected async search(text: string) {
++    this.searchText = text;
++    const query = text.trim();
++    const matches = this.siteMatches;
++    let rows = matches;
++    if (query && (await this.searchService.isSearchable(query))) {
++      const userId = await firstValueFrom(getUserId(this.accountService.activeAccount$));
++      rows = await this.searchService.searchCiphers(userId, null, query, this.ciphers);
+     }
+-    const url = this.url;
+-    const equivalentDomains = await this.getEquivalentDomains();
+-    this.displayedCiphers = this.ciphers.filter((cipher) =>
+-      cipher.login.matchesUri(url, equivalentDomains),
+-    );
+-  }
+-
+-  protected async search() {
+-    const userId = await firstValueFrom(getUserId(this.accountService.activeAccount$));
+-
 -    this.hasSearched = true;
-     const isSearchable = await this.searchService.isSearchable(this.searchText);
+-    const isSearchable = await this.searchService.isSearchable(this.searchText);
+-
+-    if (isSearchable && this.searchText !== null) {
+-      this.displayedCiphers = await this.searchService.searchCiphers(
+-        userId,
+-        null,
+-        this.searchText,
+-        this.ciphers,
+-      );
+-    } else {
+-      await this.setDisplayedCiphersToAllDomainMatch();
++    if (text === this.searchText && matches === this.siteMatches) {
++      this.displayedCiphers = rows;
+     }
+   }
  
-     if (isSearchable && this.searchText !== null) {
-@@ -498,6 +446,6 @@ export class Fido2Component implements OnInit, OnDestroy {
+@@ -448,39 +374,21 @@ export class Fido2Component implements OnInit, OnDestroy {
+     this.destroy$.complete();
+   }
+ 
+-  private buildCipher(name: string, username: string) {
+-    if (this.url == null) {
+-      return;
+-    }
+-    const url = this.url;
+-    this.cipher = new CipherView();
+-    this.cipher.name = name;
+-
+-    this.cipher.type = CipherType.Login;
+-    this.cipher.login = new LoginView();
+-    this.cipher.login.username = username;
+-    this.cipher.login.uris = [new LoginUriView()];
+-    this.cipher.login.uris[0].uri = url;
+-    this.cipher.card = new CardView();
+-    this.cipher.identity = new IdentityView();
+-    this.cipher.secureNote = new SecureNoteView();
+-    this.cipher.secureNote.type = SecureNoteType.Generic;
+-    this.cipher.reprompt = CipherRepromptType.None;
+-  }
+-
+-  private async createNewCipher(name: string, username: string) {
+-    const activeUserId = await firstValueFrom(this.accountService.activeAccount$.pipe(getUserId));
+-
+-    this.buildCipher(name, username);
+-    if (this.cipher == null) {
+-      return;
+-    }
+-    try {
+-      const result = await this.cipherService.createWithServer(this.cipher, activeUserId);
+-      this.cipher.id = result.id;
+-    } catch (e) {
+-      this.logService.error(e);
+-    }
++  private buildCipher(name: string, username: string, url: string) {
++    const cipher = new CipherView();
++    cipher.name = name;
++
++    cipher.type = CipherType.Login;
++    cipher.login = new LoginView();
++    cipher.login.username = username;
++    cipher.login.uris = [new LoginUriView()];
++    cipher.login.uris[0].uri = url;
++    cipher.card = new CardView();
++    cipher.identity = new IdentityView();
++    cipher.secureNote = new SecureNoteView();
++    cipher.secureNote.type = SecureNoteType.Generic;
++    cipher.reprompt = CipherRepromptType.None;
++    return cipher;
+   }
+ 
+   // TODO: Remove and use fido2 user verification service once user verification for passkeys is approved for production.
+@@ -498,6 +406,6 @@ export class Fido2Component implements OnInit, OnDestroy {
    }
  
    private send(msg: BrowserFido2Message) {

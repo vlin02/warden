@@ -1649,7 +1649,7 @@ index 8e605c24e130ee132fdcc656801f468437a80ec0..cad2b6262501a849cf6d483146554031
    }
  </popup-page>
 diff --git a/apps/browser/src/vault/popup/components/vault/view/view.component.spec.ts b/apps/browser/src/vault/popup/components/vault/view/view.component.spec.ts
-index 247ff0e1bfa3e3deec09a180bb955a22c126e400..c147b1fce95a771ad7933e104357b71cb44cf9d4 100644
+index 247ff0e1bfa3e3deec09a180bb955a22c126e400..9ea4e86d151dd47fd9ce29cb51ac706088530c93 100644
 --- a/apps/browser/src/vault/popup/components/vault/view/view.component.spec.ts
 +++ b/apps/browser/src/vault/popup/components/vault/view/view.component.spec.ts
 @@ -285,7 +285,6 @@ describe("ViewComponent", () => {
@@ -1786,8 +1786,18 @@ index 247ff0e1bfa3e3deec09a180bb955a22c126e400..c147b1fce95a771ad7933e104357b71c
        expect(unarchiveBtn).toBeFalsy();
      }));
    });
-@@ -698,7 +729,7 @@ describe("ViewComponent", () => {
+@@ -696,9 +727,17 @@ describe("ViewComponent", () => {
+         openSimpleDialog.mockResolvedValue(true);
+       });
  
++      it("reports a failed delete and leaves the item available for retry", async () => {
++        jest.spyOn(component as any, "deleteCipher").mockRejectedValueOnce(new Error("offline"));
++        await component["runAction"](component.delete);
++        expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
++        expect(navigateAfterDeletion).not.toHaveBeenCalled();
++        expect(component["actionPending"]).toBe(false);
++      });
++
        describe("soft delete", () => {
          beforeEach(() => {
 -          (mockCipher as any).isDeleted = null;
@@ -1795,7 +1805,7 @@ index 247ff0e1bfa3e3deec09a180bb955a22c126e400..c147b1fce95a771ad7933e104357b71c
          });
  
          it("opens confirmation dialog", async () => {
-@@ -736,7 +767,7 @@ describe("ViewComponent", () => {
+@@ -736,7 +775,7 @@ describe("ViewComponent", () => {
  
        describe("hard delete", () => {
          beforeEach(() => {
@@ -1804,7 +1814,7 @@ index 247ff0e1bfa3e3deec09a180bb955a22c126e400..c147b1fce95a771ad7933e104357b71c
          });
  
          it("opens confirmation dialog", async () => {
-@@ -792,7 +823,7 @@ describe("ViewComponent", () => {
+@@ -792,7 +831,7 @@ describe("ViewComponent", () => {
  
        fixture.detectChanges();
  
@@ -1813,7 +1823,7 @@ index 247ff0e1bfa3e3deec09a180bb955a22c126e400..c147b1fce95a771ad7933e104357b71c
        expect(badge).toBeTruthy();
      }));
  
-@@ -809,7 +840,7 @@ describe("ViewComponent", () => {
+@@ -809,7 +848,7 @@ describe("ViewComponent", () => {
  
        fixture.detectChanges();
  
@@ -1823,7 +1833,7 @@ index 247ff0e1bfa3e3deec09a180bb955a22c126e400..c147b1fce95a771ad7933e104357b71c
      });
    });
 diff --git a/apps/browser/src/vault/popup/components/vault/view/view.component.ts b/apps/browser/src/vault/popup/components/vault/view/view.component.ts
-index aa9feed6cda3ab027f6cffaa26b393d29ba86731..bde13c6ff718f7ab3db97d3765e476f736fca311 100644
+index aa9feed6cda3ab027f6cffaa26b393d29ba86731..7b8f2f0c8026c1bd218bc3e8eb24602d2a5dd176 100644
 --- a/apps/browser/src/vault/popup/components/vault/view/view.component.ts
 +++ b/apps/browser/src/vault/popup/components/vault/view/view.component.ts
 @@ -5,7 +5,7 @@ import { Component, inject } from "@angular/core";
@@ -1935,7 +1945,21 @@ index aa9feed6cda3ab027f6cffaa26b393d29ba86731..bde13c6ff718f7ab3db97d3765e476f7
    }
  
    setHeader(type: CipherType) {
-@@ -336,11 +347,7 @@ export class ViewComponent {
+@@ -316,12 +327,7 @@ export class ViewComponent {
+       return false;
+     }
+ 
+-    try {
+-      await this.deleteCipher();
+-    } catch (e) {
+-      this.logService.error(e);
+-      return false;
+-    }
++    await this.deleteCipher();
+ 
+     await this.afterDeletionNavigationService.navigateAfterDeletion(this.routeAfterDeletion);
+ 
+@@ -336,11 +342,7 @@ export class ViewComponent {
  
    restore = async (): Promise<void> => {
      let toastMessage;
