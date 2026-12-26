@@ -30,7 +30,7 @@ git push --atomic origin HEAD:refs/heads/main "refs/tags/$version"
 minimum=$(jq -r '.minimum_chrome_version | split(".")[0]' bundle/manifest.json)
 gh release create "$version" bundle/Warden-Chrome.zip bundle/SHA256SUMS.txt \
   --verify-tag --latest --title "Warden $version" --notes-file - <<NOTES
-Updated to [Bitwarden ${BROWSER#browser-v}](https://github.com/bitwarden/clients/releases/tag/$BROWSER).
+- Warden now uses [Bitwarden ${BROWSER#browser-v}](https://github.com/bitwarden/clients/releases/tag/$BROWSER).
 
 ### Install in Chrome $minimum+
 
