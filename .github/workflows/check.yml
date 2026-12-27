@@ -1,4 +1,4 @@
-name: Warden
+name: Tests
 on:
   push:
     branches: [main]
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   check:
-    name: ${{ github.actor == 'github-actions[bot]' && 'Bot PR tests' || 'Warden tests' }}
+    name: ${{ github.actor == 'github-actions[bot]' && 'Bot PR tests' || 'Build and test' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

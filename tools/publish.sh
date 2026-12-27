@@ -30,7 +30,7 @@ else
     [[ "$(git rev-parse FETCH_HEAD)" == "$sha" ]]
     [[ "$(git show -s --format=%P FETCH_HEAD)" == "$main" ]]
     [[ "$(gh pr view "$PR" --json state,headRefOid,isDraft,baseRefName --jq 'select(.state == "OPEN" and (.isDraft | not) and .baseRefName == "main") | .headRefOid')" == "$sha" ]]
-    gh api "repos/$GITHUB_REPOSITORY/statuses/$sha" -f context="Warden tests" -f state=success -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+    gh api "repos/$GITHUB_REPOSITORY/statuses/$sha" -f context="Build and test" -f state=success -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
     git push --atomic origin "$sha:refs/heads/main" "$sha:$ref"
   else
     [[ "$MANUAL_VERSION" == "$version" ]]
