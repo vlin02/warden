@@ -758,7 +758,7 @@ index f22060f6f744aff649f529cbbee193528a48166b..2a4482db68ddedac7c27a306e654f8f4
          await this.processNotifications(requestId, modifyLoginData, tab);
        }
 diff --git a/apps/browser/src/autofill/background/overlay.background.spec.ts b/apps/browser/src/autofill/background/overlay.background.spec.ts
-index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..b2a650952c2b445bf3148c9991c3bef80aa11434 100644
+index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..4fb7f84410c937ae963f48a9d6d76a9bc40236c6 100644
 --- a/apps/browser/src/autofill/background/overlay.background.spec.ts
 +++ b/apps/browser/src/autofill/background/overlay.background.spec.ts
 @@ -676,6 +676,42 @@ describe("OverlayBackground", () => {
@@ -1148,7 +1148,7 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..b2a650952c2b445bf3148c9991c3bef8
 +          focusedFieldRects: { width: 340, height: 40, top: 417, left: 24 },
 +        });
 +        expect(overlayBackground["getInlineMenuListPosition"](null, 457, 500)).toMatchObject({
-+          top: "415px",
++          top: "409px",
 +        });
 +      });
 +
@@ -1159,8 +1159,8 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..b2a650952c2b445bf3148c9991c3bef8
 +        overlayBackground["getInlineMenuListPosition"](null, 500);
 +        overlayBackground["updateInlineMenuListHeight"]({ styles: { height: "310px" } });
 +        expect(overlayBackground["getInlineMenuListPosition"](null, 500)).toMatchObject({
-+          top: "270px",
-+          height: "228px",
++          top: "276px",
++          height: "222px",
 +        });
 +        expect(overlayBackground["getInlineMenuListPosition"](null, 800)).toMatchObject({
 +          height: "310px",
@@ -1173,37 +1173,48 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..b2a650952c2b445bf3148c9991c3bef8
 +        });
 +        overlayBackground["getInlineMenuListPosition"](null, 800);
 +        overlayBackground["updateInlineMenuListHeight"]({ styles: { height: "94px" } });
-+        expect(overlayBackground["inlineMenuPosition"].list?.top).toBe(584);
++        expect(overlayBackground["inlineMenuPosition"].list?.top).toBe(578);
 +        expect(overlayBackground["getInlineMenuListPosition"](null, 800)).toMatchObject({
-+          top: "584px",
++          top: "578px",
 +        });
 +        expect(overlayBackground["getInlineMenuListPosition"](null, 900)).toMatchObject({
-+          top: "720px",
++          top: "726px",
 +        });
 +        expect(overlayBackground["getInlineMenuListPosition"](null, 800)).toMatchObject({
-+          top: "584px",
++          top: "578px",
 +        });
 +        overlayBackground["updateInlineMenuListHeight"]({ styles: { height: "54px" } });
-+        expect(overlayBackground["inlineMenuPosition"].list?.top).toBe(720);
++        expect(overlayBackground["inlineMenuPosition"].list?.top).toBe(726);
 +        overlayBackground["updateInlineMenuListHeight"]({ styles: { height: "94px" } });
 +        overlayBackground["storeOverlayPort"](createPortSpyMock(AutofillOverlayPort.List));
 +        expect(overlayBackground["getInlineMenuListPosition"](null, 800)).toMatchObject({
-+          top: "720px",
++          top: "726px",
 +        });
 +      });
 +
        it("sets button and menu width and position when non-multi-input totp field is focused", async () => {
          const subframe = {
            top: 0,
-@@ -3622,7 +3815,7 @@ describe("OverlayBackground", () => {
+@@ -3622,8 +3815,8 @@ describe("OverlayBackground", () => {
          const menuPosition = overlayBackground["getInlineMenuListPosition"](subframe);
  
          expect(menuPosition).toEqual({
 -          width: "49px",
+-          top: "366px",
 +          width: "260px",
-           top: "366px",
++          top: "373px",
            left: "1271px",
          });
+         expect(buttonPosition).toEqual({
+@@ -3707,7 +3900,7 @@ describe("OverlayBackground", () => {
+         const menuPosition = overlayBackground["getInlineMenuListPosition"](subframe);
+         expect(menuPosition).toEqual({
+           width: "1164px",
+-          top: "366px",
++          top: "373px",
+           left: "1042px",
+         });
+         expect(buttonPosition).toEqual({
 @@ -4346,6 +4539,28 @@ describe("OverlayBackground", () => {
        });
      });
@@ -1278,7 +1289,7 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..b2a650952c2b445bf3148c9991c3bef8
 +        triggerPortOnDisconnectEvent(oldList);
 +        expect(overlayBackground["inlineMenuListPort"]).toBe(listPortSpy);
 +        expect(overlayBackground["getInlineMenuListPosition"](null, 800)).toMatchObject({
-+          top: "584px",
++          top: "578px",
 +        });
 +      });
 +
@@ -1295,7 +1306,7 @@ index 7cc5c78a2a77fb55c3cbcd41debe460e0ef4e42f..b2a650952c2b445bf3148c9991c3bef8
        });
  
 diff --git a/apps/browser/src/autofill/background/overlay.background.ts b/apps/browser/src/autofill/background/overlay.background.ts
-index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..ba00092bcb00733e0abd709dcaf5e7801eb404b7 100644
+index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..e1b4f3d31c6ea06944028040c1a21ddfef768f07 100644
 --- a/apps/browser/src/autofill/background/overlay.background.ts
 +++ b/apps/browser/src/autofill/background/overlay.background.ts
 @@ -111,6 +111,7 @@ import { ModifyLoginCipherFormData } from "./abstractions/overlay-notifications.
@@ -1600,9 +1611,14 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..ba00092bcb00733e0abd709dcaf5e780
      if (!this.focusedFieldData) {
        return {};
      }
-@@ -2066,12 +2101,19 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -2063,15 +2098,27 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+       return {};
+     }
+ 
++    const gap = 6;
      const list = {
-       top: Math.round(top + height + subFrameTopOffset),
+-      top: Math.round(top + height + subFrameTopOffset),
++      top: Math.ceil(top + height + subFrameTopOffset) + gap,
        left: Math.round(left + subFrameLeftOffset),
 -      height: 0,
 +      height: this.listHeight,
@@ -1612,7 +1628,11 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..ba00092bcb00733e0abd709dcaf5e780
 +      list.width = Math.min(Math.max(260, list.width), viewportWidth - 2);
 +      list.left = Math.min(list.left, viewportWidth - list.width - 2);
 +    }
-+    this.listAnchor = { top: Math.floor(top + subFrameTopOffset), bottom: list.top, viewport };
++    this.listAnchor = {
++      top: Math.floor(top + subFrameTopOffset) - gap,
++      bottom: list.top,
++      viewport,
++    };
      this.inlineMenuPosition.list = list;
 +    this.positionList();
  
@@ -1621,7 +1641,7 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..ba00092bcb00733e0abd709dcaf5e780
        width: `${list.width}px`,
        top: `${list.top}px`,
        left: `${list.left}px`,
-@@ -2107,6 +2149,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -2107,6 +2154,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
      }
  
      const previousFocusedFieldData = this.focusedFieldData;
@@ -1629,7 +1649,7 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..ba00092bcb00733e0abd709dcaf5e780
      const frameId = sender.frameId !== null && sender.frameId !== undefined ? sender.frameId : 0;
      this.focusedFieldData = {
        ...focusedFieldData,
-@@ -2150,6 +2193,11 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -2150,6 +2198,11 @@ export class OverlayBackground implements OverlayBackgroundInterface {
        this.updateOverlayCiphers(updateAllCipherTypes).catch((error) =>
          this.logService.error(error),
        );
@@ -1641,7 +1661,7 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..ba00092bcb00733e0abd709dcaf5e780
      }
    }
  
-@@ -2213,7 +2261,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -2213,7 +2266,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
      }
  
      if (sender.tab) {
@@ -1650,7 +1670,7 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..ba00092bcb00733e0abd709dcaf5e780
      }
    }
  
-@@ -2459,72 +2507,78 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -2459,72 +2512,78 @@ export class OverlayBackground implements OverlayBackgroundInterface {
     * Sends a message to the currently active tab to open the autofill inline menu.
     *
     * @param sender - The sender of the port message
@@ -1775,7 +1795,7 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..ba00092bcb00733e0abd709dcaf5e780
    }
  
    /**
-@@ -2589,7 +2643,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -2589,7 +2648,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
      }
  
      if (port.sender) {
@@ -1784,7 +1804,7 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..ba00092bcb00733e0abd709dcaf5e780
      }
    }
  
-@@ -2652,7 +2706,11 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -2652,7 +2711,11 @@ export class OverlayBackground implements OverlayBackgroundInterface {
     * Facilitates redirecting focus to the inline menu list.
     */
    private focusInlineMenuList() {
@@ -1797,7 +1817,7 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..ba00092bcb00733e0abd709dcaf5e780
    }
  
    /**
-@@ -2704,10 +2762,9 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -2704,10 +2767,9 @@ export class OverlayBackground implements OverlayBackgroundInterface {
          "newItem",
          "newLogin",
          "noItemsToShow",
@@ -1809,7 +1829,7 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..ba00092bcb00733e0abd709dcaf5e780
          "regeneratePassword",
          "saveToBitwarden",
          "toggleBitwardenVaultOverlay",
-@@ -3209,6 +3266,9 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -3209,6 +3271,9 @@ export class OverlayBackground implements OverlayBackgroundInterface {
      }
  
      this.isFieldCurrentlyFocused = message.isFieldCurrentlyFocused ?? false;
@@ -1819,7 +1839,7 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..ba00092bcb00733e0abd709dcaf5e780
    }
  
    /**
-@@ -3245,7 +3305,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -3245,7 +3310,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
     * Returns the visibility status of the inline menu list.
     */
    private checkIsInlineMenuListVisible(): boolean {
@@ -1828,7 +1848,7 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..ba00092bcb00733e0abd709dcaf5e780
    }
  
    /**
-@@ -3271,21 +3331,66 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -3271,21 +3336,66 @@ export class OverlayBackground implements OverlayBackgroundInterface {
      });
    }
  
@@ -1900,7 +1920,7 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..ba00092bcb00733e0abd709dcaf5e780
    }
  
    /**
-@@ -3348,13 +3453,18 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -3348,13 +3458,18 @@ export class OverlayBackground implements OverlayBackgroundInterface {
     *
     * @param sender - The sender of the message
     */
@@ -1920,7 +1940,7 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..ba00092bcb00733e0abd709dcaf5e780
      this.toggleInlineMenuHidden({ isInlineMenuHidden: true }, sender).catch((error) =>
        this.logService.error(error),
      );
-@@ -3400,7 +3510,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -3400,7 +3515,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
     * @param sender - The sender of the message
     */
    private repositionInlineMenu = async (sender: chrome.runtime.MessageSender) => {
@@ -1929,7 +1949,7 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..ba00092bcb00733e0abd709dcaf5e780
        return;
      }
      this.cancelInlineMenuFadeInAndPositionUpdate();
-@@ -3574,13 +3684,15 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -3574,13 +3689,15 @@ export class OverlayBackground implements OverlayBackgroundInterface {
        showAnimations: await firstValueFrom(this.autofillService.enableInlineMenuAnimation$),
        theme: await firstValueFrom(this.themeStateService.selectedTheme$),
        translations: this.getInlineMenuTranslations(),
@@ -1947,7 +1967,7 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..ba00092bcb00733e0abd709dcaf5e780
        generatedPassword: showInlineMenuPasswordGenerator ? this.credential$.value : null,
        showSaveLoginMenu,
        showInlineMenuAccountCreation,
-@@ -3625,6 +3737,9 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -3625,6 +3742,9 @@ export class OverlayBackground implements OverlayBackgroundInterface {
    private storeOverlayPort(port: chrome.runtime.Port) {
      if (port.name === AutofillOverlayPort.List) {
        this.storeExpiredOverlayPort(this.inlineMenuListPort);
@@ -1957,7 +1977,7 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..ba00092bcb00733e0abd709dcaf5e780
        this.inlineMenuListPort = port;
        return;
      }
-@@ -3733,7 +3848,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -3733,7 +3853,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
        handler = this.inlineMenuButtonPortMessageHandlers[command];
      }
  
@@ -1966,7 +1986,7 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..ba00092bcb00733e0abd709dcaf5e780
        handler = this.inlineMenuListPortMessageHandlers[command];
      }
  
-@@ -3754,9 +3869,10 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -3754,9 +3874,10 @@ export class OverlayBackground implements OverlayBackgroundInterface {
     * @param port - The port that was disconnected
     */
    private handlePortOnDisconnect = (port: chrome.runtime.Port) => {
@@ -1978,7 +1998,7 @@ index 61b1c6f6e47888560e6997aedf8aef6627f0e2e2..ba00092bcb00733e0abd709dcaf5e780
        this.inlineMenuListPort = null;
        this.inlineMenuListMessageConnectorPort?.disconnect();
        this.inlineMenuListMessageConnectorPort = null;
-@@ -3766,7 +3882,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
+@@ -3766,7 +3887,7 @@ export class OverlayBackground implements OverlayBackgroundInterface {
            port.sender,
          );
        }
@@ -3001,21 +3021,60 @@ index 0000000000000000000000000000000000000000..529924ace5a9fcca42956951592a11d9
 +  }
 +`;
 diff --git a/apps/browser/src/autofill/content/components/option-selection/option-items.ts b/apps/browser/src/autofill/content/components/option-selection/option-items.ts
-index dd020d517c2bfafbddaa178d3de37163799a8a49..7b9f369a233e7b235293ddda6320dc41c0598110 100644
+index dd020d517c2bfafbddaa178d3de37163799a8a49..86c589ecc4158c5befd63d0896876ca0e66eb32f 100644
 --- a/apps/browser/src/autofill/content/components/option-selection/option-items.ts
 +++ b/apps/browser/src/autofill/content/components/option-selection/option-items.ts
-@@ -88,7 +88,8 @@ const optionsStyles = ({ theme, topOffset }: { theme: Theme; topOffset: number }
+@@ -18,7 +18,6 @@ const { css } = createEmotion({
+ export type OptionItemsProps = {
+   id: string;
+   theme: Theme;
+-  topOffset: number;
+   label?: string;
+   options: Option[];
+   handleOptionSelection: (selectedOption: Option) => void;
+@@ -27,7 +26,6 @@ export type OptionItemsProps = {
+ export function OptionItems({
+   id,
+   theme,
+-  topOffset,
+   label,
+   options,
+   handleOptionSelection,
+@@ -37,7 +35,7 @@ export function OptionItems({
+ 
+   return html`
+     <div
+-      class=${optionsStyles({ theme, topOffset })}
++      class=${optionsStyles(theme)}
+       key="container"
+       @keyup=${(e: KeyboardEvent) => handleMenuKeyUp(e)}
+     >
+@@ -76,19 +74,19 @@ function handleMenuKeyUp(event: KeyboardEvent) {
+   items[(index + direction + items.length) % items.length]?.focus();
+ }
+ 
+-const optionsStyles = ({ theme, topOffset }: { theme: Theme; topOffset: number }) => css`
++const optionsStyles = (theme: Theme) => css`
+   ${typography.body1}
+ 
+   -webkit-font-smoothing: antialiased;
+   position: absolute;
+-  /* top offset + line-height of dropdown button + top and bottom padding of button + border-width */
+-  top: calc(${topOffset}px + 20px + ${spacing["1"]} + ${spacing["1"]} + 1px);
++  top: calc(100% + ${spacing[1]});
+   border: 1px solid ${themes[theme].secondary["500"]};
+   border-radius: 0.5rem;
    background-clip: padding-box;
    background-color: ${themes[theme].background.DEFAULT};
    padding: 0.25rem 0;
 -  max-width: fit-content;
 +  width: fit-content;
-+  max-width: calc(100% - 32px);
++  max-width: 100%;
    overflow-y: hidden;
    color: ${themes[theme].text.main};
  `;
 diff --git a/apps/browser/src/autofill/content/components/option-selection/option-selection.ts b/apps/browser/src/autofill/content/components/option-selection/option-selection.ts
-index 34495461d07fcce42236fd9a4b5000edcf1e7cbf..23dd7cb1522fbf881d1a8964d7b29603f93ae824 100644
+index 34495461d07fcce42236fd9a4b5000edcf1e7cbf..d3fdc468150f6175a2b8923964c86b429dcadcc7 100644
 --- a/apps/browser/src/autofill/content/components/option-selection/option-selection.ts
 +++ b/apps/browser/src/autofill/content/components/option-selection/option-selection.ts
 @@ -9,8 +9,7 @@ import { EventSecurity } from "../../../utils/event-security";
@@ -3028,10 +3087,13 @@ index 34495461d07fcce42236fd9a4b5000edcf1e7cbf..23dd7cb1522fbf881d1a8964d7b29603
  
  export const optionSelectionTagName = "option-selection";
  
-@@ -46,10 +45,6 @@ export class OptionSelection extends LitElement {
+@@ -43,13 +42,6 @@ export class OptionSelection extends LitElement {
    @state()
-   private menuTopOffset: number = 0;
+   private showMenu = false;
  
+-  @state()
+-  private menuTopOffset: number = 0;
+-
 -  // Determines if the opened menu should be "anchored" to the right or left side of the opening button
 -  @state()
 -  private menuIsEndJustified: boolean = false;
@@ -3039,10 +3101,12 @@ index 34495461d07fcce42236fd9a4b5000edcf1e7cbf..23dd7cb1522fbf881d1a8964d7b29603
    @state()
    private selection?: Option;
  
-@@ -66,24 +61,6 @@ export class OptionSelection extends LitElement {
+@@ -64,26 +56,6 @@ export class OptionSelection extends LitElement {
+           OptionSelection.currentOpenInstance.showMenu = false;
+         }
          OptionSelection.currentOpenInstance = this;
- 
-         this.menuTopOffset = this.offsetTop;
+-
+-        this.menuTopOffset = this.offsetTop;
 -
 -        // Distance from right edge of button to left edge of the viewport
 -        // Assumes no enclosing frames between the intended host frame and the component
@@ -3064,7 +3128,7 @@ index 34495461d07fcce42236fd9a4b5000edcf1e7cbf..23dd7cb1522fbf881d1a8964d7b29603
        } else {
          if (OptionSelection.currentOpenInstance === this) {
            OptionSelection.currentOpenInstance = null;
-@@ -128,10 +105,7 @@ export class OptionSelection extends LitElement {
+@@ -128,10 +100,7 @@ export class OptionSelection extends LitElement {
      }
  
      return html`
@@ -3076,7 +3140,15 @@ index 34495461d07fcce42236fd9a4b5000edcf1e7cbf..23dd7cb1522fbf881d1a8964d7b29603
          ${OptionSelectionButton({
            disabled: this.disabled,
            icon: this.selection?.icon,
-@@ -170,11 +144,13 @@ function getDefaultOption(options: Option[] = []) {
+@@ -148,7 +117,6 @@ export class OptionSelection extends LitElement {
+                 label: this.label,
+                 options: this.options,
+                 theme: this.theme,
+-                topOffset: this.menuTopOffset,
+                 handleOptionSelection: this.handleOptionSelection,
+               })
+             : nothing
+@@ -170,11 +138,13 @@ function getDefaultOption(options: Option[] = []) {
    return options.find((option: Option) => option.default) || options[0];
  }
  
@@ -3094,7 +3166,7 @@ index 34495461d07fcce42236fd9a4b5000edcf1e7cbf..23dd7cb1522fbf881d1a8964d7b29603
      width: 100%;
    }
 diff --git a/apps/browser/src/autofill/content/components/rows/button-row.ts b/apps/browser/src/autofill/content/components/rows/button-row.ts
-index 8b4eabfec509f472d04894fb97306854830c98d6..7d7b93a2b6ba6445e74daea433828e0c1b9a3386 100644
+index 8b4eabfec509f472d04894fb97306854830c98d6..f9b299d3cfcbbea97fc6699da1d1754e05007b55 100644
 --- a/apps/browser/src/autofill/content/components/rows/button-row.ts
 +++ b/apps/browser/src/autofill/content/components/rows/button-row.ts
 @@ -29,6 +29,7 @@ export function ButtonRow({ theme, primaryButton, selectButtons }: ButtonRowProp
@@ -3105,11 +3177,12 @@ index 8b4eabfec509f472d04894fb97306854830c98d6..7d7b93a2b6ba6445e74daea433828e0c
          buttonText: primaryButton.text,
          isLoading: primaryButton.isLoading,
          theme,
-@@ -54,35 +55,23 @@ export function ButtonRow({ theme, primaryButton, selectButtons }: ButtonRowProp
+@@ -54,35 +55,24 @@ export function ButtonRow({ theme, primaryButton, selectButtons }: ButtonRowProp
  }
  
  const buttonRowStyles = css`
 -  gap: ${spacing[4]};
++  position: relative;
    display: flex;
 +  flex-wrap: wrap;
    align-items: center;
