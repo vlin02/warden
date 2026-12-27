@@ -25,7 +25,39 @@ html:is(.theme_light, .theme_dark) {
     color: var(--ink);
     font-family: system-ui, sans-serif;
 
-    div:has(> [data-cipher-list-scroll]) {
+    .inline-menu-list-message,
+    .menu-content > div > div[title] {
+      padding: 10px 14px;
+      font:
+        14px / 20px system-ui,
+        sans-serif;
+    }
+
+    .inline-menu-list-button-container,
+    .menu-content > div > div:has(> button[data-testid^="inline-menu-"]) {
+      padding: 0;
+      border-color: var(--line);
+    }
+
+    .inline-menu-list-button,
+    .menu-content > div > div > button[data-testid^="inline-menu-"] {
+      padding: 0 14px;
+      min-height: 40px;
+      gap: 10px;
+      align-items: center;
+      color: var(--ink);
+      font:
+        500 13px / 18px system-ui,
+        sans-serif;
+
+      :is(svg, span:has(svg)) {
+        width: 20px;
+        height: 20px;
+        margin: 0;
+      }
+    }
+
+    .menu-content > div {
       border: none;
       border-radius: 0;
       background: var(--paper);
@@ -111,14 +143,31 @@ html:is(.theme_light, .theme_dark) {
       }
     }
 
+    &:has(.vault-button + .vault-button) [role="list"] {
+      max-height: max(54px, 100vh - 80px);
+    }
+
+    .vault-button + .vault-button {
+      border-top: 0;
+    }
+
     .vault-button {
       box-sizing: border-box;
       width: 100%;
       height: 40px;
       display: flex;
       align-items: center;
-      gap: 12px;
-      padding: 0 16px;
+      gap: 10px;
+      padding: 0 14px;
+      text-align: start;
+      > :is(svg, img) {
+        width: 20px;
+        height: 20px;
+        flex: none;
+      }
+      svg path {
+        fill: var(--muted);
+      }
       cursor: pointer;
       border: 0;
       border-top: 1px solid var(--line);

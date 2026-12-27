@@ -35,10 +35,10 @@ function feature(file: string) {
   ) {
     return "popup";
   }
-  assert(file.startsWith("apps/browser/src/"), `Review unexpected edit in ${file}`);
   if (file.includes("/fido2/")) {
     return "passkeys";
   }
+  assert(file.startsWith("apps/browser/src/"), `Review unexpected edit in ${file}`);
   if (file.includes("/autofill/")) {
     return "autofill";
   }

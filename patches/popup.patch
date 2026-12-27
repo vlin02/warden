@@ -1,3 +1,14 @@
+diff --git a/apps/browser/src/dirt/health/popup/health.component.html b/apps/browser/src/dirt/health/popup/health.component.html
+index 410e9298df069b45c31b109c5cf6de246a2b9443..3698b8d79c24ae5aeba7cb3ac82621cde7298615 100644
+--- a/apps/browser/src/dirt/health/popup/health.component.html
++++ b/apps/browser/src/dirt/health/popup/health.component.html
+@@ -1,5 +1,5 @@
+ <popup-page>
+-  <popup-header slot="header" [pageTitle]="'health' | i18n">
++  <popup-header slot="header" showAddItem [pageTitle]="'health' | i18n">
+     <ng-container slot="end">
+       <app-pop-out />
+       <app-current-account />
 diff --git a/apps/browser/src/platform/offscreen-document/index.html b/apps/browser/src/platform/offscreen-document/index.html
 index 78c828043e556a19892e8273976c1045760e95a5..23511231576da2a314664190171d4afb7190ec57 100644
 --- a/apps/browser/src/platform/offscreen-document/index.html
@@ -24,12 +35,33 @@ index a8b68692d05962115b67f70a32994bc1e3395c07..33eec2b143b821fd3bec35b9882a2fbf
      type="button"
      [buttonType]="buttonType()"
 diff --git a/apps/browser/src/platform/popup/layout/popup-header.component.html b/apps/browser/src/platform/popup/layout/popup-header.component.html
-index f7daa504d934548f8815856ddfb5ab3c8fa6703a..e1620ae74e4fb9231d9d214193ad27dd07292d44 100644
+index f7daa504d934548f8815856ddfb5ab3c8fa6703a..69bfe4b103c823e3b92c60781ae6c6aa7e2aa5fc 100644
 --- a/apps/browser/src/platform/popup/layout/popup-header.component.html
 +++ b/apps/browser/src/platform/popup/layout/popup-header.component.html
-@@ -6,6 +6,9 @@
+@@ -5,7 +5,30 @@
+   matching content to whichever copy comes first, leaving the other empty.
  -->
  <ng-template #endSlot>
++  @if (tabs) {
++    @let active = generatorActive?.();
++    <a
++      [routerLink]="active ? null : '/tabs/generator'"
++      [attr.aria-current]="active ? 'page' : null"
++      class="warden-generator"
++      [attr.aria-label]="'generator' | i18n"
++      [bitTooltip]="'generator' | i18n"
++      tooltipPosition="below-center"
++    >
++      <bit-svg [content]="generatorIcon" />
++    </a>
++    @if (showAddItem()) {
++      @if (vfo1Enabled()) {
++        <app-vault-fab />
++      } @else {
++        <app-new-item-dropdown />
++      }
++    }
++  }
    <ng-content select="[slot=end]"></ng-content>
 +  <ng-container
 +    *ngTemplateOutlet="tabs?.menu() ?? null; context: { $implicit: popOut() }"
@@ -37,7 +69,7 @@ index f7daa504d934548f8815856ddfb5ab3c8fa6703a..e1620ae74e4fb9231d9d214193ad27dd
  </ng-template>
  
  <!-- Declared once and rendered into whichever bar is live, same as `endSlot` above. -->
-@@ -40,11 +43,25 @@
+@@ -40,11 +63,25 @@
            @if (titleBarSuppressed()) {
              <ng-container *ngTemplateOutlet="backButtonSlot"></ng-container>
            }
@@ -146,7 +178,7 @@ index f4c7d8b309b43d5f75fefe6035f2b4eb5bbbc6e1..bb965cdca4ee255dc67a2e97a748a5df
          await scrollTo(200);
  
 diff --git a/apps/browser/src/platform/popup/layout/popup-header.component.ts b/apps/browser/src/platform/popup/layout/popup-header.component.ts
-index 255081218985386d2d16e40f9b152d404124df11..e4c5e073d901b5fb6556af9ca6d364c42f4e1f97 100644
+index 255081218985386d2d16e40f9b152d404124df11..5f3607ca371885e818f94f82ba425e193514d28e 100644
 --- a/apps/browser/src/platform/popup/layout/popup-header.component.ts
 +++ b/apps/browser/src/platform/popup/layout/popup-header.component.ts
 @@ -5,6 +5,7 @@ import {
@@ -161,37 +193,49 @@ index 255081218985386d2d16e40f9b152d404124df11..e4c5e073d901b5fb6556af9ca6d364c4
    viewChild,
  } from "@angular/core";
  import { toSignal } from "@angular/core/rxjs-interop";
-+import { RouterLink } from "@angular/router";
++import { isActive, Router, RouterLink } from "@angular/router";
  import { of } from "rxjs";
  
  import { JslibModule } from "@bitwarden/angular/jslib.module";
-@@ -32,6 +34,8 @@ import {
+@@ -29,9 +31,14 @@ import {
+   ScrollLayoutService,
+   settledHeight,
+   SvgModule,
++  TooltipDirective,
    TypographyModule,
  } from "@bitwarden/components";
  
++import { NewItemDropdownComponent } from "../../../vault/popup/components/vault/new-item-dropdown/new-item-dropdown.component";
++import { AppVaultFabComponent } from "../../../vault/popup/components/vault/vault-fab/vault-fab.component";
 +import { PopOutComponent } from "../components/pop-out.component";
-+import { WARDEN_MENU } from "./warden-menu";
++import { GeneratorIcon, WARDEN_MENU } from "./warden-menu";
  import { PopupRouterCacheService } from "../view-cache/popup-router-cache.service";
  
  import { PopupPageComponent } from "./popup-page.component";
-@@ -41,6 +45,7 @@ import { PopupPageComponent } from "./popup-page.component";
+@@ -41,6 +48,10 @@ import { PopupPageComponent } from "./popup-page.component";
    templateUrl: "popup-header.component.html",
    imports: [
      NgTemplateOutlet,
 +    RouterLink,
++    TooltipDirective,
++    AppVaultFabComponent,
++    NewItemDropdownComponent,
      TypographyModule,
      IconButtonModule,
      JslibModule,
-@@ -50,6 +55,8 @@ import { PopupPageComponent } from "./popup-page.component";
+@@ -50,6 +61,11 @@ import { PopupPageComponent } from "./popup-page.component";
    changeDetection: ChangeDetectionStrategy.OnPush,
  })
  export class PopupHeaderComponent {
++  readonly showAddItem = input(false, { transform: booleanAttribute });
++  protected readonly generatorIcon = GeneratorIcon;
 +  protected readonly popOut = contentChild(PopOutComponent);
 +  protected readonly tabs = inject(WARDEN_MENU, { optional: true });
++  protected readonly generatorActive = this.tabs && isActive("/tabs/generator", inject(Router));
    private readonly popupRouterCacheService = inject(PopupRouterCacheService);
    private readonly scrollCollapse = inject(ScrollCollapseService);
    private readonly scrollLayout = inject(ScrollLayoutService);
-@@ -76,6 +83,8 @@ export class PopupHeaderComponent {
+@@ -76,6 +92,8 @@ export class PopupHeaderComponent {
      { initialValue: false },
    );
  
@@ -200,7 +244,7 @@ index 255081218985386d2d16e40f9b152d404124df11..e4c5e073d901b5fb6556af9ca6d364c4
    protected readonly logo = flagEnabled("prereleaseBuild") ? BitwardenLogoBeta : BitwardenLogo;
  
    /**
-@@ -124,11 +133,15 @@ export class PopupHeaderComponent {
+@@ -124,11 +142,15 @@ export class PopupHeaderComponent {
     */
    private readonly region: CollapseRegion = { height: this.height };
  
@@ -217,7 +261,7 @@ index 255081218985386d2d16e40f9b152d404124df11..e4c5e073d901b5fb6556af9ca6d364c4
          return;
        }
  
-@@ -162,8 +175,7 @@ export class PopupHeaderComponent {
+@@ -162,8 +184,7 @@ export class PopupHeaderComponent {
  
    protected readonly titleBarHidden = computed(
      () =>
@@ -369,10 +413,10 @@ index f5f591e3cbdbb4b69647d0751645ce0745884336..83951a2e67bd69951989203543c7305d
      provide: DEFAULT_VAULT_TIMEOUT,
      useValue: VaultTimeoutStringType.OnRestart,
 diff --git a/apps/browser/src/popup/tabs-v2.component.html b/apps/browser/src/popup/tabs-v2.component.html
-index bde3aaa3d31806d74866a401e2253f20f8b68674..a87a7cbda342122bf439bffac5a7c0a5bb199836 100644
+index bde3aaa3d31806d74866a401e2253f20f8b68674..10a4f5112977afb39cb7e82f58eb8f68fd3a3296 100644
 --- a/apps/browser/src/popup/tabs-v2.component.html
 +++ b/apps/browser/src/popup/tabs-v2.component.html
-@@ -1,3 +1,47 @@
+@@ -1,3 +1,52 @@
 -<popup-tab-navigation [navButtons]="navButtons$ | async">
 +<popup-tab-navigation>
    <router-outlet></router-outlet>
@@ -404,6 +448,7 @@ index bde3aaa3d31806d74866a401e2253f20f8b68674..a87a7cbda342122bf439bffac5a7c0a5
 +      >
 +        <bit-svg
 +          slot="start"
++          class="tw-flex tw-w-6 tw-justify-center"
 +          [content]="active.isActive ? button.iconActive : button.icon"
 +          aria-hidden="true"
 +        ></bit-svg>
@@ -415,7 +460,11 @@ index bde3aaa3d31806d74866a401e2253f20f8b68674..a87a7cbda342122bf439bffac5a7c0a5
 +    }
 +    @if (popOut?.show) {
 +      <button type="button" bitMenuItem (click)="popOut.expand()">
-+        <i slot="start" class="bwi bwi-external-link" aria-hidden="true"></i>
++        <i
++          slot="start"
++          class="bwi bwi-external-link tw-flex tw-w-6 tw-justify-center tw-text-lg"
++          aria-hidden="true"
++        ></i>
 +        {{ "popOutNewWindow" | i18n }}
 +      </button>
 +    }
@@ -423,10 +472,10 @@ index bde3aaa3d31806d74866a401e2253f20f8b68674..a87a7cbda342122bf439bffac5a7c0a5
 +</ng-template>
 diff --git a/apps/browser/src/popup/tabs-v2.component.spec.ts b/apps/browser/src/popup/tabs-v2.component.spec.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..a42b658618ca835f1eb3706eb01ddf6808b5af58
+index 0000000000000000000000000000000000000000..7d93eb6a0618b118a13326425175d3fc8328e2af
 --- /dev/null
 +++ b/apps/browser/src/popup/tabs-v2.component.spec.ts
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,171 @@
 +import { CommonModule } from "@angular/common";
 +import { Component, signal } from "@angular/core";
 +import { TestBed } from "@angular/core/testing";
@@ -438,11 +487,13 @@ index 0000000000000000000000000000000000000000..a42b658618ca835f1eb3706eb01ddf68
 +import { NudgesService } from "@bitwarden/angular/vault";
 +import { AccountService } from "@bitwarden/common/auth/abstractions/account.service";
 +import { AutofillSettingsServiceAbstraction } from "@bitwarden/common/autofill/services/autofill-settings.service";
++import { RestrictedItemTypesService } from "@bitwarden/common/vault/services/restricted-item-types.service";
 +import { ConfigService } from "@bitwarden/common/platform/abstractions/config/config.service";
 +import { PlatformUtilsService } from "@bitwarden/common/platform/abstractions/platform-utils.service";
 +import { I18nService } from "@bitwarden/common/platform/abstractions/i18n.service";
 +import {
 +  BerryComponent,
++  DialogService,
 +  I18nMockService,
 +  IconButtonModule,
 +  MenuModule,
@@ -452,6 +503,7 @@ index 0000000000000000000000000000000000000000..a42b658618ca835f1eb3706eb01ddf68
 +import { VAULT_BASE_ROUTE } from "@bitwarden/vault";
 +
 +import { HealthAccessService } from "../dirt/health/popup/services/health-access.service";
++import { BrowserApi } from "../platform/browser/browser-api";
 +import { PopOutComponent } from "../platform/popup/components/pop-out.component";
 +import { PopupHeaderComponent } from "../platform/popup/layout/popup-header.component";
 +import { PopupPageComponent } from "../platform/popup/layout/popup-page.component";
@@ -469,9 +521,18 @@ index 0000000000000000000000000000000000000000..a42b658618ca835f1eb3706eb01ddf68
 +})
 +class Page {}
 +
++@Component({
++  imports: [PopupHeaderComponent],
++  template: `<popup-header pageTitle="Generator" showAddItem hideTitleBar />`,
++})
++class GeneratorPage {}
++
++afterEach(() => jest.restoreAllMocks());
++
 +it.each([true, false])(
 +  "navigates from the header and honors Send policy with app bar %s",
 +  async (enabled) => {
++    jest.spyOn(BrowserApi, "getTabFromCurrentWindow").mockResolvedValue(null);
 +    TestBed.configureTestingModule({
 +      declarations: [TabsV2Component],
 +      imports: [
@@ -491,10 +552,12 @@ index 0000000000000000000000000000000000000000..a42b658618ca835f1eb3706eb01ddf68
 +            component: TabsV2Component,
 +            children: [
 +              { path: "vault", component: Page },
-+              { path: "generator", component: Page },
++              { path: "generator", component: GeneratorPage },
 +            ],
 +          },
 +        ]),
++        { provide: RestrictedItemTypesService, useValue: { restricted$: of([]) } },
++        { provide: DialogService, useValue: {} },
 +        { provide: ConfigService, useValue: { getFeatureFlag$: () => of(enabled) } },
 +        { provide: PlatformUtilsService, useValue: { isFirefox: () => false } },
 +        { provide: PopupPageComponent, useValue: { isScrolled: signal(false) } },
@@ -507,6 +570,14 @@ index 0000000000000000000000000000000000000000..a42b658618ca835f1eb3706eb01ddf68
 +            moreOptionsLabel: "More options, Warden",
 +            vault: "Vault",
 +            generator: "Generator",
++            addItem: "Add item",
++            add: "Add",
++            folder: "Folder",
++            typeLogin: "Login",
++            typeCard: "Card",
++            typeIdentity: "Identity",
++            typeNote: "Note",
++            typeSshKey: "SSH key",
 +            settings: "Settings",
 +            send: "Send",
 +          }),
@@ -542,6 +613,11 @@ index 0000000000000000000000000000000000000000..a42b658618ca835f1eb3706eb01ddf68
 +    expect(menu.previousElementSibling?.id).toBe("avatar");
 +    expect(menu.querySelector(".bwi-ellipsis-v")).toBeTruthy();
 +    expect(root.querySelectorAll('[data-testid="warden-menu"]')).toHaveLength(1);
++    const shortcut = root.querySelector<HTMLAnchorElement>(".warden-generator")!;
++    expect(shortcut.getAttribute("aria-label")).toBe("Generator");
++    expect(shortcut.getAttribute("href")).toBe("/tabs/generator");
++    expect(shortcut.querySelector("svg")).toBeTruthy();
++    expect(root.querySelector("app-vault-fab,app-new-item-dropdown")).toBeNull();
 +    menu.click();
 +    harness.detectChanges();
 +    await harness.fixture.whenStable();
@@ -552,11 +628,23 @@ index 0000000000000000000000000000000000000000..a42b658618ca835f1eb3706eb01ddf68
 +    expect(links.map((link) => link.textContent?.trim())).toEqual(
 +      enabled ? ["Vault", "Generator", "Send", "Settings"] : ["Vault", "Generator", "Settings"],
 +    );
-+    links[1].click();
++    menu.click();
++    await harness.fixture.whenStable();
++    shortcut.click();
 +    await harness.fixture.whenStable();
 +    harness.detectChanges();
 +    expect(TestBed.inject(Router).url).toBe("/tabs/generator");
 +    expect(root.querySelector('[data-testid="warden-menu"]')).toBeTruthy();
++    const current = root.querySelector<HTMLAnchorElement>(".warden-generator")!;
++    expect(current.getAttribute("aria-current")).toBe("page");
++    expect(current.hasAttribute("href")).toBe(false);
++    current.click();
++    await harness.fixture.whenStable();
++    expect(root.querySelector(".warden-generator")).toBe(current);
++    expect(root.querySelectorAll("app-vault-fab,app-new-item-dropdown")).toHaveLength(1);
++    expect(
++      current.nextElementSibling?.matches(enabled ? "app-vault-fab" : "app-new-item-dropdown"),
++    ).toBe(true);
 +  },
 +);
 diff --git a/apps/browser/src/popup/tabs-v2.component.ts b/apps/browser/src/popup/tabs-v2.component.ts
@@ -650,13 +738,13 @@ index 59e4ae444601ab056d8d30fb52d560ec8b93b914..d7c9f1f7ed56648cc61d7dea040087bc
      </button>
    </popup-footer>
 diff --git a/apps/browser/src/tools/popup/generator/credential-generator.component.html b/apps/browser/src/tools/popup/generator/credential-generator.component.html
-index aed02b46178647306eda41305c772efb215a8d18..09e816d0991c58ffa30c928782a62ff897b43d82 100644
+index aed02b46178647306eda41305c772efb215a8d18..fd22a7d005780350438ccfad6a14ed337ae506c2 100644
 --- a/apps/browser/src/tools/popup/generator/credential-generator.component.html
 +++ b/apps/browser/src/tools/popup/generator/credential-generator.component.html
 @@ -1,15 +1,14 @@
  <popup-page>
 -  <popup-header slot="header" [pageTitle]="'generator' | i18n">
-+  <popup-header slot="header" [pageTitle]="'generator' | i18n" hideTitleBar>
++  <popup-header slot="header" showAddItem [pageTitle]="'generator' | i18n" hideTitleBar>
      <ng-container slot="end">
        <app-pop-out />
        <app-current-account />
@@ -695,8 +783,30 @@ index a69a7f52a6fdfada53dac4a64eb05077bcfdebd6..92e67d1fde8b9827dbd317fdbda066b4
    ],
  })
  export class CredentialGeneratorComponent {}
+diff --git a/apps/browser/src/tools/popup/send-v2/send-fab/send-fab.component.html b/apps/browser/src/tools/popup/send-v2/send-fab/send-fab.component.html
+index 6b83a0ddfc75bc3746ebccd7ee3cac39fe186fa1..73ed1a3c12d2e9b304b1e88cc89ae7bb6f67075b 100644
+--- a/apps/browser/src/tools/popup/send-v2/send-fab/send-fab.component.html
++++ b/apps/browser/src/tools/popup/send-v2/send-fab/send-fab.component.html
+@@ -21,10 +21,16 @@
+       <bit-icon name="bwi-file-text" class="tw-text-md" slot="start"></bit-icon>
+       {{ "sendTypeText" | i18n }}
+     </button>
+-    <button type="button" bitMenuItem (click)="navigateToFileSend()">
++    <button
++      type="button"
++      bitMenuItem
++      (click)="navigateToFileSend()"
++      [title]="'popOutNewWindow' | i18n"
++    >
+       <bit-icon name="bwi-file" class="tw-text-md" slot="start"></bit-icon>
+       {{ "sendTypeFile" | i18n }}
+       <app-premium-badge slot="end"></app-premium-badge>
++      <span class="tw-sr-only">{{ "popOutNewWindow" | i18n }}</span>
+       <bit-icon name="bwi-external-link" class="tw-text-md" slot="end"></bit-icon>
+     </button>
+   </bit-menu>
 diff --git a/apps/browser/src/tools/popup/send-v2/send-v2.component.html b/apps/browser/src/tools/popup/send-v2/send-v2.component.html
-index a8e8960046f4f5d2c95e70706dd267ed1c23a067..5db1eb0e69d02c6b28b637fe01479bcc283f73fe 100644
+index a8e8960046f4f5d2c95e70706dd267ed1c23a067..951ada4b47c239df23e3fec90e95c08904cf59e3 100644
 --- a/apps/browser/src/tools/popup/send-v2/send-v2.component.html
 +++ b/apps/browser/src/tools/popup/send-v2/send-v2.component.html
 @@ -2,9 +2,6 @@
@@ -709,16 +819,17 @@ index a8e8960046f4f5d2c95e70706dd267ed1c23a067..5db1eb0e69d02c6b28b637fe01479bcc
    <popup-header slot="header" [pageTitle]="'send' | i18n">
      @if (vfo1Enabled()) {
        <span slot="title-end" class="tw-text-sm">
-@@ -12,6 +9,9 @@
+@@ -12,8 +9,8 @@
        </span>
      }
      <ng-container slot="end">
-+      @if (!sendsDisabled() && vfo1Enabled()) {
+-      @if (!sendsDisabled() && !vfo1Enabled()) {
+-        <tools-new-send-dropdown></tools-new-send-dropdown>
++      @if (!sendsDisabled()) {
 +        <app-send-fab></app-send-fab>
-+      }
-       @if (!sendsDisabled() && !vfo1Enabled()) {
-         <tools-new-send-dropdown></tools-new-send-dropdown>
        }
+       <app-pop-out></app-pop-out>
+       <app-current-account></app-current-account>
 diff --git a/apps/browser/src/tools/popup/settings/about-dialog/about-dialog.component.html b/apps/browser/src/tools/popup/settings/about-dialog/about-dialog.component.html
 index af68959fe5dc53066a68b19960f5d40ee317544e..dd2158dbcb08ddc48d8d4f4c4d67df9aed67b615 100644
 --- a/apps/browser/src/tools/popup/settings/about-dialog/about-dialog.component.html
@@ -820,6 +931,19 @@ index 74aae4ebd0aa437c5d220587661baed6a59ca6d7..9af824eba0ee2541a6a79bfc8f9b3098
 -    }
 -  }
  }
+diff --git a/apps/browser/src/tools/popup/settings/settings-v2.component.html b/apps/browser/src/tools/popup/settings/settings-v2.component.html
+index b5d34b5bff58b4e87e090aa08646b0d017d60241..77eb6c46b86ca24849f09da712d9c64549ff7c69 100644
+--- a/apps/browser/src/tools/popup/settings/settings-v2.component.html
++++ b/apps/browser/src/tools/popup/settings/settings-v2.component.html
+@@ -14,7 +14,7 @@
+       </button>
+     </bit-callout>
+   }
+-  <popup-header slot="header" pageTitle="{{ 'settings' | i18n }}">
++  <popup-header slot="header" showAddItem pageTitle="{{ 'settings' | i18n }}">
+     <ng-container slot="end">
+       <app-pop-out></app-pop-out>
+       <app-current-account></app-current-account>
 diff --git a/libs/logging-angular/src/troubleshooting-dialog/troubleshooting-dialog.component.html b/libs/logging-angular/src/troubleshooting-dialog/troubleshooting-dialog.component.html
 index 4f781927ec9c4005afbbd330f5a52e44c8231866..05b2542b7f20a7f5783d643372badc5607054036 100644
 --- a/libs/logging-angular/src/troubleshooting-dialog/troubleshooting-dialog.component.html

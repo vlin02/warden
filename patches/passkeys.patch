@@ -257,7 +257,7 @@ index 1ec1cdfddecbd285feaf0d676a17928db4d128f1..a0758fe1743142caf10f6cdb2405a7b7
        portMock = createPortSpyMock(Fido2PortName.InjectedScript);
        triggerRuntimeOnConnectEvent(portMock);
 diff --git a/apps/browser/src/autofill/fido2/background/fido2.background.ts b/apps/browser/src/autofill/fido2/background/fido2.background.ts
-index 4466a062d7a98eb9702688d5e1a6221524edc702..a71af9d0d627f9c57610e726d8011838dc105e99 100644
+index 4466a062d7a98eb9702688d5e1a6221524edc702..636b52769c25123ee0cd4e1266a516cd6dc8f740 100644
 --- a/apps/browser/src/autofill/fido2/background/fido2.background.ts
 +++ b/apps/browser/src/autofill/fido2/background/fido2.background.ts
 @@ -1,5 +1,4 @@
@@ -521,7 +521,21 @@ index 4466a062d7a98eb9702688d5e1a6221524edc702..a71af9d0d627f9c57610e726d8011838
    }
  
    /**
-@@ -613,18 +576,11 @@ export class Fido2Background implements Fido2BackgroundInterface {
+@@ -510,10 +473,11 @@ export class Fido2Background implements Fido2BackgroundInterface {
+         try {
+           return await callback(data!, tab, abortController);
+         } finally {
+-          if (tab.id != null) {
++          const conditional = data && "mediation" in data && data.mediation === "conditional";
++          if (!conditional && tab.id != null) {
+             await BrowserApi.focusTab(tab.id);
+           }
+-          if (tab.windowId != null) {
++          if (!conditional && tab.windowId != null) {
+             await BrowserApi.focusWindow(tab.windowId);
+           }
+         }
+@@ -613,18 +577,11 @@ export class Fido2Background implements Fido2BackgroundInterface {
     * @param port - The port which is disconnecting
     */
    private handleInjectScriptPortOnDisconnect = (port: chrome.runtime.Port) => {
@@ -541,6 +555,206 @@ index 4466a062d7a98eb9702688d5e1a6221524edc702..a71af9d0d627f9c57610e726d8011838
 -    return Fido2ContentScript.PageScriptDelayAppend;
 -  }
  }
+diff --git a/apps/browser/src/autofill/fido2/content/fido2-content-script.spec.ts b/apps/browser/src/autofill/fido2/content/fido2-content-script.spec.ts
+index 70283fcd6a51d2d7e8ec2ea3ff662a7af9cc3325..be5fa9e20b77a5862d12e54d39574f2c7cffdc14 100644
+--- a/apps/browser/src/autofill/fido2/content/fido2-content-script.spec.ts
++++ b/apps/browser/src/autofill/fido2/content/fido2-content-script.spec.ts
+@@ -29,6 +29,7 @@ const originalGlobalThis = globalThis;
+ const mockGlobalThisDocument = {
+   ...originalGlobalThis.document,
+   contentType: "text/html",
++  querySelector: jest.fn(),
+   location: {
+     ...originalGlobalThis.document.location,
+     href: "https://localhost",
+@@ -129,6 +130,22 @@ describe("Fido2 Content Script", () => {
+     });
+   });
+ 
++  it.each([false, true])(
++    "hands off without a usable inline menu (field present: %s)",
++    async (field) => {
++      mockGlobalThisDocument.querySelector.mockReturnValue(field ? {} : null);
++      (jest.spyOn(chrome.runtime, "sendMessage") as jest.Mock).mockResolvedValue(0);
++      require("./fido2-content-script");
++      const message = mock<MessageWithMetadata>({
++        type: MessageTypes.CredentialGetRequest,
++        data: { mediation: "conditional" },
++      });
++      await expect(messenger.handler!(message, new AbortController())).rejects.toMatchObject({
++        fallbackRequested: true,
++      });
++    },
++  );
++
+   it("removes the abort handler when the FIDO2 request is complete", async () => {
+     const message = mock<MessageWithMetadata>({
+       type: MessageTypes.CredentialCreationRequest,
+diff --git a/apps/browser/src/autofill/fido2/content/fido2-content-script.ts b/apps/browser/src/autofill/fido2/content/fido2-content-script.ts
+index a8b162f0aa3d1beb6769bfc211782947185ca637..d432b75b2ee0da0e15f563f0631d4346fd8c69e8 100644
+--- a/apps/browser/src/autofill/fido2/content/fido2-content-script.ts
++++ b/apps/browser/src/autofill/fido2/content/fido2-content-script.ts
+@@ -67,7 +67,7 @@ import { MessageWithMetadata, Messenger } from "./messaging/messenger";
+       }
+ 
+       if (message.type === MessageTypes.CredentialGetRequest) {
+-        return handleCredentialGetRequestMessage(
++        return await handleCredentialGetRequestMessage(
+           requestId,
+           message.data as InsecureAssertCredentialParams,
+         );
+@@ -138,6 +138,12 @@ import { MessageWithMetadata, Messenger } from "./messaging/messenger";
+       return Promise.reject(buildPermissionsPolicyError(featureName));
+     }
+ 
++    if ("mediation" in messageData && messageData.mediation === "conditional" &&
++        (!document.querySelector('input[autocomplete~="webauthn" i]') ||
++         !(await sendExtensionMessage("getAutofillInlineMenuVisibility")))) {
++      throw { fallbackRequested: true };
++    }
++
+     const data: CreateCredentialParams | AssertCredentialParams = {
+       ...messageData,
+       origin: globalContext.location.origin,
+diff --git a/apps/browser/src/autofill/fido2/content/fido2-page-script.ts b/apps/browser/src/autofill/fido2/content/fido2-page-script.ts
+index aeeb74968c33e05c863dbc531f20aa0a447ebec0..8cded058b1ee969676ccac6fc51ec40e09f14677 100644
+--- a/apps/browser/src/autofill/fido2/content/fido2-page-script.ts
++++ b/apps/browser/src/autofill/fido2/content/fido2-page-script.ts
+@@ -147,51 +147,12 @@ import { Messenger } from "./messaging/messenger";
+       return await browserCredentials.get(options);
+     }
+ 
+-    const abortSignal = options?.signal || new AbortController().signal;
+     const fallbackSupported = browserNativeWebauthnSupport;
+-
+-    if (options?.mediation && options.mediation === "conditional") {
+-      const internalAbortControllers = [new AbortController(), new AbortController()];
+-      const bitwardenResponse = async (internalAbortController: AbortController) => {
+-        try {
+-          const abortListener = () =>
+-            messenger.request({
+-              type: MessageTypes.AbortRequest,
+-              abortedRequestId: abortSignal.toString(),
+-            });
+-          internalAbortController.signal.addEventListener("abort", abortListener);
+-          const response = await messenger.request(
+-            {
+-              type: MessageTypes.CredentialGetRequest,
+-              data: WebauthnUtils.mapCredentialRequestOptions(options, fallbackSupported),
+-            },
+-            internalAbortController.signal,
+-          );
+-          internalAbortController.signal.removeEventListener("abort", abortListener);
+-          if (response.type !== MessageTypes.CredentialGetResponse || !response.result) {
+-            throw new Error("Something went wrong.");
+-          }
+-
+-          return WebauthnUtils.mapCredentialAssertResult(response.result);
+-        } catch {
+-          // Ignoring error
+-        }
+-      };
+-      const browserResponse = (internalAbortController: AbortController) =>
+-        browserCredentials.get({ ...options, signal: internalAbortController.signal });
+-      const abortListener = () => {
+-        internalAbortControllers.forEach((controller) => controller.abort());
+-      };
+-      abortSignal.addEventListener("abort", abortListener);
+-
+-      const response = await Promise.race([
+-        bitwardenResponse(internalAbortControllers[0]),
+-        browserResponse(internalAbortControllers[1]),
+-      ]);
+-      abortSignal.removeEventListener("abort", abortListener);
+-      internalAbortControllers.forEach((controller) => controller.abort());
+-
+-      return response ?? null;
++    if (options.signal?.aborted === true) {
++      throw options.signal.reason;
++    }
++    if (options.mediation === "conditional" && options.publicKey?.allowCredentials?.length) {
++      return browserCredentials.get(options);
+     }
+ 
+     try {
+@@ -215,6 +176,12 @@ import { Messenger } from "./messaging/messenger";
+         "fallbackRequested" in error &&
+         error.fallbackRequested
+       ) {
++        if (options.mediation === "conditional") {
++          options.signal?.throwIfAborted();
++          return browserCredentials.get("useDevice" in error && error.useDevice
++            ? { ...options, mediation: "optional" }
++            : options);
++        }
+         await waitForFocus();
+         return await browserCredentials.get(options);
+       }
+diff --git a/apps/browser/src/autofill/fido2/content/fido2-page-script.webauthn-supported.spec.ts b/apps/browser/src/autofill/fido2/content/fido2-page-script.webauthn-supported.spec.ts
+index 5f373fc9fbe600f1d3dfd9d58bbe921551636a32..c4822aeeb90d248c69636949730f769221bca892 100644
+--- a/apps/browser/src/autofill/fido2/content/fido2-page-script.webauthn-supported.spec.ts
++++ b/apps/browser/src/autofill/fido2/content/fido2-page-script.webauthn-supported.spec.ts
+@@ -56,6 +56,7 @@ describe("Fido2 page script with native WebAuthn support", () => {
+   const mockCredentialRequestOptions = createCredentialRequestOptionsMock();
+   const mockCredentialAssertResult = createAssertCredentialResultMock();
+   setupMockedWebAuthnSupport();
++  const nativeGet = navigator.credentials.get as jest.Mock;
+ 
+   beforeAll(() => {
+     // FIXME: Remove when updating file. Eslint update
+@@ -134,26 +135,40 @@ describe("Fido2 page script with native WebAuthn support", () => {
+       );
+     });
+ 
+-    it("initiates a conditional mediated webauth request", async () => {
+-      mockCredentialRequestOptions.mediation = "conditional";
+-      mockCredentialRequestOptions.signal = new AbortController().signal;
+-
+-      await navigator.credentials.get(mockCredentialRequestOptions);
++    const conditional: CredentialRequestOptions = {
++      mediation: "conditional",
++      publicKey: { challenge: new ArrayBuffer(32) },
++    };
+ 
++    it("offers matching passkeys without opening Chrome", async () => {
++      nativeGet.mockClear();
++      await navigator.credentials.get(conditional);
+       expect(WebauthnUtils.mapCredentialAssertResult).toHaveBeenCalledWith(
+         mockCredentialAssertResult,
+       );
++      expect(nativeGet).not.toHaveBeenCalled();
+     });
+-  });
+ 
+-  describe("DOMException rehydration across the messenger boundary", () => {
+-    // Earlier tests mutate `mockCredentialRequestOptions.mediation`; the conditional
+-    // mediation path swallows rejections, so reset to a non-conditional value here.
+-    beforeEach(() => {
+-      mockCredentialRequestOptions.mediation = "optional";
+-      mockCredentialRequestOptions.signal = undefined;
++    it.each([false, true])("hands off to Chrome with explicit choice %s", async (useDevice) => {
++      nativeGet.mockClear();
++      messenger.request = jest.fn().mockRejectedValue({ fallbackRequested: true, useDevice });
++      await navigator.credentials.get(conditional);
++      expect(nativeGet).toHaveBeenCalledTimes(1);
++      expect(nativeGet).toHaveBeenCalledWith({
++        ...conditional,
++        mediation: useDevice ? "optional" : "conditional",
++      });
+     });
+ 
++    it("leaves restricted passkey lists to Chrome", async () => {
++      const options = { ...conditional, publicKey: mockCredentialRequestOptions.publicKey };
++      await navigator.credentials.get(options);
++      expect(messenger.request).not.toHaveBeenCalled();
++      expect(nativeGet).toHaveBeenCalledWith(options);
++    });
++  });
++
++  describe("DOMException rehydration across the messenger boundary", () => {
+     it("rehydrates a serialized NotAllowedError rejection into a real DOMException on create", async () => {
+       // The messenger reconstructs cross-world errors as plain Error instances
+       // populated via Object.assign — `instanceof DOMException` is lost. The page
 diff --git a/apps/browser/src/autofill/fido2/services/browser-fido2-user-interface.service.ts b/apps/browser/src/autofill/fido2/services/browser-fido2-user-interface.service.ts
 index 18fc797bd4fe98414ca80a5da18fbe9aaa0ffafa..1aa75dd04814870541aa29e6253957bd3171b13c 100644
 --- a/apps/browser/src/autofill/fido2/services/browser-fido2-user-interface.service.ts
@@ -1134,10 +1348,10 @@ index d1e5b4e3b846313057d22ca94e025f40f1b6230e..5bfb1ad29253f8880f1a221716822da9
  }
 diff --git a/apps/browser/src/autofill/popup/fido2/fido2.component.spec.ts b/apps/browser/src/autofill/popup/fido2/fido2.component.spec.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..d29a10d830061a2acf5432fc547f66c322e76e58
+index 0000000000000000000000000000000000000000..f8515f6b49c387f4fdc8a7e35dd07e00da3c2f74
 --- /dev/null
 +++ b/apps/browser/src/autofill/popup/fido2/fido2.component.spec.ts
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,243 @@
 +import { CommonModule } from "@angular/common";
 +import { NO_ERRORS_SCHEMA } from "@angular/core";
 +import { TestBed } from "@angular/core/testing";
@@ -1201,6 +1415,7 @@ index 0000000000000000000000000000000000000000..d29a10d830061a2acf5432fc547f66c3
 +    type: CipherType.Login,
 +    subTitle: "test@example.com",
 +    login: {
++      username: "test@example.com",
 +      matchesUri: () => true,
 +      fido2Credentials: [
 +        { rpId: "example.com", userName: "passkey@example.com", userHandle: "user" },
@@ -1274,7 +1489,7 @@ index 0000000000000000000000000000000000000000..d29a10d830061a2acf5432fc547f66c3
 +    await fixture.whenStable();
 +    fixture.detectChanges();
 +  }
-+  return { fixture, sheet, root, receive, login };
++  return { fixture, sheet, root, receive, login, entries };
 +}
 +
 +it("only shows the active session and removes stale rows on a missing credential", async () => {
@@ -1339,6 +1554,17 @@ index 0000000000000000000000000000000000000000..d29a10d830061a2acf5432fc547f66c3
 +  expect(root.querySelector("h2")?.textContent).toContain("chooseCipherForPasskeySave");
 +});
 +
++it("puts the matching registration account first without selecting it", async () => {
++  const { sheet, receive, entries, login } = setup();
++  entries.push({ ...login, id: "two", login: { ...login.login, username: "sam@example.com" } });
++  await receive({ ...register, userName: "Sam@example.com" });
++  expect(sheet["displayedCiphers"].map((item) => item.id)).toEqual(["two", "one"]);
++  expect(sheet["handleCipherItemSelect"]).not.toHaveBeenCalled();
++  await sheet["search"]("shop");
++  await sheet["search"]("");
++  expect(sheet["displayedCiphers"].map((item) => item.id)).toEqual(["two", "one"]);
++});
++
 +it("restores only eligible site matches after clearing registration search", async () => {
 +  const { sheet, receive } = setup();
 +  await receive({ ...register, userHandle: "different" });
@@ -1370,7 +1596,7 @@ index 0000000000000000000000000000000000000000..d29a10d830061a2acf5432fc547f66c3
 +  expect(send).toHaveBeenCalledWith(expect.objectContaining({ cipherId: "created" }));
 +});
 diff --git a/apps/browser/src/autofill/popup/fido2/fido2.component.ts b/apps/browser/src/autofill/popup/fido2/fido2.component.ts
-index 2a7439674fe8dc5e7a2be9a45ce6afc9f9612bbd..e4d050e1219c735f94c530a9ef444a29c5fa9772 100644
+index 2a7439674fe8dc5e7a2be9a45ce6afc9f9612bbd..c1ad35ba55148b482701e04ec37ac862ea77bc4a 100644
 --- a/apps/browser/src/autofill/popup/fido2/fido2.component.ts
 +++ b/apps/browser/src/autofill/popup/fido2/fido2.component.ts
 @@ -16,12 +16,11 @@ import {
@@ -1522,7 +1748,7 @@ index 2a7439674fe8dc5e7a2be9a45ce6afc9f9612bbd..e4d050e1219c735f94c530a9ef444a29
          switch (message.type) {
            case BrowserFido2MessageTypes.ConfirmNewCredentialRequest: {
              if (this.url == null) {
-@@ -200,17 +172,12 @@ export class Fido2Component implements OnInit, OnDestroy {
+@@ -200,17 +172,18 @@ export class Fido2Component implements OnInit, OnDestroy {
                await this.fillCipherPolicy.ciphers(activeUserId, CipherUse.PasskeyRegistration)
              ).filter((cipher) => cipher.type === CipherType.Login && !cipher.isDeleted);
  
@@ -1538,11 +1764,17 @@ index 2a7439674fe8dc5e7a2be9a45ce6afc9f9612bbd..e4d050e1219c735f94c530a9ef444a29
 -            // @TODO fix new cipher creation for other fido2 registration message types and remove `showNewPasskeyButton` from the template
 -            this.showNewPasskeyButton = true;
 -
++            const username = message.userName?.trim().toLowerCase();
++            if (username) {
++              const matches = (item: CipherView) =>
++                item.login.username?.trim().toLowerCase() === username;
++              this.siteMatches.sort((a, b) => Number(matches(b)) - Number(matches(a)));
++            }
 +            this.displayedCiphers = this.siteMatches;
              break;
            }
  
-@@ -226,9 +193,6 @@ export class Fido2Component implements OnInit, OnDestroy {
+@@ -226,9 +199,6 @@ export class Fido2Component implements OnInit, OnDestroy {
              );
  
              this.displayedCiphers = [...this.ciphers];
@@ -1552,7 +1784,7 @@ index 2a7439674fe8dc5e7a2be9a45ce6afc9f9612bbd..e4d050e1219c735f94c530a9ef444a29
              break;
            }
  
-@@ -245,23 +209,11 @@ export class Fido2Component implements OnInit, OnDestroy {
+@@ -245,23 +215,11 @@ export class Fido2Component implements OnInit, OnDestroy {
              );
  
              this.displayedCiphers = [...this.ciphers];
@@ -1577,7 +1809,7 @@ index 2a7439674fe8dc5e7a2be9a45ce6afc9f9612bbd..e4d050e1219c735f94c530a9ef444a29
        }),
  
        takeUntil(this.destroy$),
-@@ -324,26 +276,35 @@ export class Fido2Component implements OnInit, OnDestroy {
+@@ -324,26 +282,35 @@ export class Fido2Component implements OnInit, OnDestroy {
  
    protected async saveNewLogin() {
      const data = this.message$.value;
@@ -1625,7 +1857,7 @@ index 2a7439674fe8dc5e7a2be9a45ce6afc9f9612bbd..e4d050e1219c735f94c530a9ef444a29
    }
  
    async handleCipherItemSelect(item: CipherView) {
-@@ -378,52 +339,17 @@ export class Fido2Component implements OnInit, OnDestroy {
+@@ -378,52 +345,17 @@ export class Fido2Component implements OnInit, OnDestroy {
      return;
    }
  
@@ -1688,7 +1920,7 @@ index 2a7439674fe8dc5e7a2be9a45ce6afc9f9612bbd..e4d050e1219c735f94c530a9ef444a29
      }
    }
  
-@@ -448,39 +374,21 @@ export class Fido2Component implements OnInit, OnDestroy {
+@@ -448,39 +380,21 @@ export class Fido2Component implements OnInit, OnDestroy {
      this.destroy$.complete();
    }
  
@@ -1743,7 +1975,7 @@ index 2a7439674fe8dc5e7a2be9a45ce6afc9f9612bbd..e4d050e1219c735f94c530a9ef444a29
    }
  
    // TODO: Remove and use fido2 user verification service once user verification for passkeys is approved for production.
-@@ -498,6 +406,6 @@ export class Fido2Component implements OnInit, OnDestroy {
+@@ -498,6 +412,6 @@ export class Fido2Component implements OnInit, OnDestroy {
    }
  
    private send(msg: BrowserFido2Message) {
@@ -1751,3 +1983,44 @@ index 2a7439674fe8dc5e7a2be9a45ce6afc9f9612bbd..e4d050e1219c735f94c530a9ef444a29
 +    void BrowserFido2UserInterfaceSession.postMessage(msg);
    }
  }
+diff --git a/libs/common/src/platform/services/fido2/fido2-client.service.spec.ts b/libs/common/src/platform/services/fido2/fido2-client.service.spec.ts
+index ad3e118fead23b1356516c5eee0a8d295540f1ff..0aa39ba6a171da5737ec2c9af90fae5777d00da8 100644
+--- a/libs/common/src/platform/services/fido2/fido2-client.service.spec.ts
++++ b/libs/common/src/platform/services/fido2/fido2-client.service.spec.ts
+@@ -700,6 +700,7 @@ describe("FidoAuthenticatorService", () => {
+       });
+ 
+       beforeEach(() => {
++        authenticator.silentCredentialDiscovery.mockResolvedValue([mock()]);
+         requestManager.newActiveRequest.mockResolvedValue({
+           type: Fido2ActiveRequestEvents.Continue,
+           credentialId: crypto.randomUUID(),
+@@ -707,6 +708,14 @@ describe("FidoAuthenticatorService", () => {
+         authenticator.getAssertion.mockResolvedValue(createAuthenticatorAssertResult());
+       });
+ 
++      it("hands off to the browser without a matching passkey", async () => {
++        authenticator.silentCredentialDiscovery.mockResolvedValue([]);
++        await expect(client.assertCredential(params, windowReference)).rejects.toThrow(
++          FallbackRequestedError,
++        );
++        expect(requestManager.newActiveRequest).not.toHaveBeenCalled();
++      });
++
+       it("creates an active mediated conditional request", async () => {
+         await client.assertCredential(params, windowReference);
+ 
+diff --git a/libs/common/src/platform/services/fido2/fido2-client.service.ts b/libs/common/src/platform/services/fido2/fido2-client.service.ts
+index 886f23346480f9b5949fff1e2a73da3f65cfe7a7..1373f299205f385505c22c24ba73fbf40a858737 100644
+--- a/libs/common/src/platform/services/fido2/fido2-client.service.ts
++++ b/libs/common/src/platform/services/fido2/fido2-client.service.ts
+@@ -414,6 +414,9 @@ export class Fido2ClientService<
+         authStatus === AuthenticationStatus.Unlocked
+           ? await this.authenticator.silentCredentialDiscovery(params.rpId)
+           : [];
++      if (!availableCredentials.length) {
++        throw new FallbackRequestedError();
++      }
+       this.logService?.info(
+         `[Fido2Client] started mediated request, available credentials: ${availableCredentials.length}`,
+       );
