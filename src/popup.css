@@ -427,7 +427,7 @@ html.browser_chrome:not(.body-full) {
 
       header {
         display: grid;
-        grid-template-columns: auto minmax(0, 1fr) auto;
+        grid-template-columns: auto minmax(7.25rem, 1fr) auto;
         gap: 0.5rem 0.75rem;
         align-items: center;
         > div {

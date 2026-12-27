@@ -1983,6 +1983,62 @@ index 2a7439674fe8dc5e7a2be9a45ce6afc9f9612bbd..c1ad35ba55148b482701e04ec37ac862
 +    void BrowserFido2UserInterfaceSession.postMessage(msg);
    }
  }
+diff --git a/libs/common/src/platform/abstractions/fido2/fido2-authenticator.service.abstraction.ts b/libs/common/src/platform/abstractions/fido2/fido2-authenticator.service.abstraction.ts
+index 08ef930ba64f8297f615a5e30b1e8fb791ab44f6..d9633c4f2f7c3af9a534f6c576a8e4d54cf74ae7 100644
+--- a/libs/common/src/platform/abstractions/fido2/fido2-authenticator.service.abstraction.ts
++++ b/libs/common/src/platform/abstractions/fido2/fido2-authenticator.service.abstraction.ts
+@@ -41,7 +41,7 @@ export abstract class Fido2AuthenticatorService<ParentWindowReference> {
+    * @param rpId The Relying Party's ID
+    * @returns A promise that resolves with an array of discoverable credentials
+    */
+-  abstract silentCredentialDiscovery(rpId: string): Promise<Fido2CredentialView[]>;
++  abstract silentCredentialDiscovery(rpId: string, url?: string): Promise<Fido2CredentialView[]>;
+ }
+ 
+ // FIXME: update to use a const object instead of a typescript enum
+diff --git a/libs/common/src/platform/services/fido2/fido2-authenticator.service.spec.ts b/libs/common/src/platform/services/fido2/fido2-authenticator.service.spec.ts
+index 9769c19b42c32854534edc3c05dbd7548400e078..029d1dfb64cb52f8f0b5165e011d80dfabcabd5d 100644
+--- a/libs/common/src/platform/services/fido2/fido2-authenticator.service.spec.ts
++++ b/libs/common/src/platform/services/fido2/fido2-authenticator.service.spec.ts
+@@ -1134,6 +1134,19 @@ describe("FidoAuthenticatorService", () => {
+     });
+ 
+     describe("silentCredentialDiscovery", () => {
++      it("excludes passkeys that cannot appear on the current page", async () => {
++        const cipher = createCipherView(
++          { type: CipherType.Login },
++          { credentialId: Utils.newGuid(), rpId: RpId, discoverable: true },
++        );
++        serveCiphers([cipher]);
++        cipherService.filterCiphersForUrl.mockResolvedValue([]);
++        const url = `https://${RpId}/login`;
++
++        expect(await authenticator.silentCredentialDiscovery(RpId, url)).toEqual([]);
++        expect(cipherService.filterCiphersForUrl).toHaveBeenCalledWith([cipher], url);
++      });
++
+       it("returns the fido2Credentials of a cipher found by its rpId", async () => {
+         const credentialId = Utils.newGuid();
+         const cipher = await createCipherView(
+diff --git a/libs/common/src/platform/services/fido2/fido2-authenticator.service.ts b/libs/common/src/platform/services/fido2/fido2-authenticator.service.ts
+index 2511e64ad69d24196da64ee0c38ecc38ebd7822f..5091c42c384da6b309247574bb26fb4b74e07e7d 100644
+--- a/libs/common/src/platform/services/fido2/fido2-authenticator.service.ts
++++ b/libs/common/src/platform/services/fido2/fido2-authenticator.service.ts
+@@ -444,9 +444,12 @@ export class Fido2AuthenticatorService<
+     );
+   }
+ 
+-  async silentCredentialDiscovery(rpId: string): Promise<Fido2CredentialView[]> {
++  async silentCredentialDiscovery(rpId: string, url?: string): Promise<Fido2CredentialView[]> {
+     const credentials = await this.findCredentialsByRp(rpId);
+-    return credentials.map((c) => c.login.fido2Credentials[0]);
++    const matches = url
++      ? await this.cipherService.filterCiphersForUrl(credentials, url)
++      : credentials;
++    return matches.map((c) => c.login.fido2Credentials[0]);
+   }
+ 
+   /** Finds existing credentials and returns the `cipherId` for each one */
 diff --git a/libs/common/src/platform/services/fido2/fido2-client.service.spec.ts b/libs/common/src/platform/services/fido2/fido2-client.service.spec.ts
 index ad3e118fead23b1356516c5eee0a8d295540f1ff..0aa39ba6a171da5737ec2c9af90fae5777d00da8 100644
 --- a/libs/common/src/platform/services/fido2/fido2-client.service.spec.ts
@@ -2011,12 +2067,18 @@ index ad3e118fead23b1356516c5eee0a8d295540f1ff..0aa39ba6a171da5737ec2c9af90fae57
          await client.assertCredential(params, windowReference);
  
 diff --git a/libs/common/src/platform/services/fido2/fido2-client.service.ts b/libs/common/src/platform/services/fido2/fido2-client.service.ts
-index 886f23346480f9b5949fff1e2a73da3f65cfe7a7..1373f299205f385505c22c24ba73fbf40a858737 100644
+index 886f23346480f9b5949fff1e2a73da3f65cfe7a7..c8e5d6380f53ed3534c8e61c3dcd2522f892adb1 100644
 --- a/libs/common/src/platform/services/fido2/fido2-client.service.ts
 +++ b/libs/common/src/platform/services/fido2/fido2-client.service.ts
-@@ -414,6 +414,9 @@ export class Fido2ClientService<
+@@ -412,8 +412,14 @@ export class Fido2ClientService<
+       const authStatus = await firstValueFrom(this.authService.activeAccountStatus$);
+       const availableCredentials =
          authStatus === AuthenticationStatus.Unlocked
-           ? await this.authenticator.silentCredentialDiscovery(params.rpId)
+-          ? await this.authenticator.silentCredentialDiscovery(params.rpId)
++          ? await this.authenticator.silentCredentialDiscovery(
++              params.rpId,
++              (tab as { url?: string }).url,
++            )
            : [];
 +      if (!availableCredentials.length) {
 +        throw new FallbackRequestedError();
