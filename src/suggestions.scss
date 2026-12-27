@@ -39,6 +39,17 @@ html:is(.theme_light, .theme_dark) {
       border-color: var(--line);
     }
 
+    .inline-menu-list-button-container:only-child {
+      border-top: none;
+    }
+
+    .inline-menu-list-button svg {
+      top: 0;
+      path {
+        fill: var(--muted) !important;
+      }
+    }
+
     .inline-menu-list-button,
     .menu-content > div > div > button[data-testid^="inline-menu-"] {
       padding: 0 14px;
@@ -49,6 +60,10 @@ html:is(.theme_light, .theme_dark) {
       font:
         500 13px / 18px system-ui,
         sans-serif;
+
+      &:focus-visible {
+        outline-offset: -3px;
+      }
 
       :is(svg, span:has(svg)) {
         width: 20px;

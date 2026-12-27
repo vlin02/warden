@@ -9,7 +9,7 @@ const suites = {
   "libs/components":
     "src/(toast/|async-actions/|dialog/|filter-menu/|table/v2/bit-table-toolbar.component.spec)",
   "libs/common":
-    "(fido2-client|vault-settings|default-change-login-password|cipher).service.spec.ts",
+    "(fido2-authenticator|fido2-client|vault-settings|default-change-login-password|cipher).service.spec.ts",
   "libs/tools/send/send-ui": "send-table-v2.component.spec.ts",
 };
 
