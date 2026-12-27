@@ -7,6 +7,9 @@ on:
       version:
         description: Warden version to release from main (e.g. v0.2.2). Leave blank for upstream updates.
         type: string
+      changes:
+        description: User-facing changes for a manual release, one Markdown bullet per change
+        type: string
       verify:
         description: Test without publishing, even when already current
         type: boolean
@@ -151,6 +154,7 @@ jobs:
           CANDIDATE: ${{ needs.propose.outputs.sha }}
           PR: ${{ needs.propose.outputs.pr }}
           MANUAL_VERSION: ${{ inputs.version }}
+          CHANGES: ${{ inputs.changes }}
           VERIFY: ${{ inputs.verify || false }}
         run: bash tools/publish.sh
 

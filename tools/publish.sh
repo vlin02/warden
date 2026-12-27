@@ -16,6 +16,11 @@ if [[ "$VERIFY" == true ]]; then exit 0; fi
 [[ "$VERIFY" == false && "$GITHUB_REF" == refs/heads/main ]]
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
 minimum=$(jq -er '.minimum_chrome_version | split(".")[0]' bundle/manifest.json)
+if [[ -n "$MANUAL_VERSION" ]]; then
+  [[ "$CHANGES" == "- "?* ]] || { echo "Provide user-facing changes as Markdown bullets."; exit 1; }
+else
+  CHANGES="- Warden now uses [Bitwarden ${BROWSER#browser-v}](https://github.com/bitwarden/clients/releases/tag/$BROWSER)."
+fi
 ref="refs/tags/$version"
 remote=$(git ls-remote origin "$ref" | cut -f1)
 main=$(git ls-remote origin refs/heads/main | cut -f1)
@@ -37,15 +42,11 @@ else
     git push origin "HEAD:$ref"
   fi
 fi
-changes="- Warden now uses [Bitwarden ${BROWSER#browser-v}](https://github.com/bitwarden/clients/releases/tag/$BROWSER)."
-if [[ -n "$MANUAL_VERSION" ]]; then
-  changes="[View changes since $previous](https://github.com/$GITHUB_REPOSITORY/compare/$previous...$version)"
-fi
 gh release create "$version" bundle/Warden-Chrome.zip bundle/SHA256SUMS.txt \
   --verify-tag --latest --title "Warden $version" --notes-file - <<NOTES
 ### Changes
 
-$changes
+$CHANGES
 
 ### Install in Chrome $minimum+
 
