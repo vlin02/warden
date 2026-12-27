@@ -20,4 +20,4 @@ sha=$(git rev-parse HEAD)
 echo "sha=$sha" >> "$GITHUB_OUTPUT"
 url=$(gh pr create --base main --head "$branch" --title "$title" --body "Warden will merge and publish this update after verification passes.")
 echo "pr=${url##*/}" >> "$GITHUB_OUTPUT"
-gh api "repos/$GITHUB_REPOSITORY/statuses/$sha" -f context="Warden tests" -f state=pending -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+gh api "repos/$GITHUB_REPOSITORY/statuses/$sha" -f context="Build and test" -f state=pending -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

@@ -1,4 +1,4 @@
-name: Bitwarden updates
+name: Releases
 on:
   schedule:
     - cron: "17 9 * * *"
@@ -6,6 +6,9 @@ on:
     inputs:
       version:
         description: Warden version to release from main (e.g. v0.2.2). Leave blank for upstream updates.
+        type: string
+      changes:
+        description: User-facing changes for a manual release, one Markdown bullet per change
         type: string
       verify:
         description: Test without publishing, even when already current
@@ -151,6 +154,7 @@ jobs:
           CANDIDATE: ${{ needs.propose.outputs.sha }}
           PR: ${{ needs.propose.outputs.pr }}
           MANUAL_VERSION: ${{ inputs.version }}
+          CHANGES: ${{ inputs.changes }}
           VERIFY: ${{ inputs.verify || false }}
         run: bash tools/publish.sh
 
@@ -173,7 +177,7 @@ jobs:
           BUILD: ${{ needs.build.result }}
         run: |
           if [[ -n "$PR" && "$(gh pr view "$PR" --json state --jq .state)" == OPEN ]]; then
-            gh api "repos/$GH_REPO/statuses/$SHA" -f context="Warden tests" -f state=failure -f target_url="$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
+            gh api "repos/$GH_REPO/statuses/$SHA" -f context="Build and test" -f state=failure -f target_url="$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
             gh api "repos/$GH_REPO/issues/$PR/assignees" -f "assignees[]=$GITHUB_REPOSITORY_OWNER"
             exit 0
           fi
