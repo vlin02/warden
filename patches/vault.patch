@@ -388,6 +388,68 @@ index 2b8658468db940d9f0ff1fda92fb94c66a8c46ea..96a04c9b21bd11d990486a0cc8550152
    protected async delete() {
      const repromptPassed = await this.passwordRepromptService.passwordRepromptCheck(this.cipher);
      if (!repromptPassed) {
+diff --git a/apps/browser/src/vault/popup/components/vault/new-item-dropdown/new-item-dropdown.component.html b/apps/browser/src/vault/popup/components/vault/new-item-dropdown/new-item-dropdown.component.html
+index 51527c0fb912ca457826933e25a1da2f5fcbc51d..bcd5e96fa0fc2011883050ec82daed6b46e98b50 100644
+--- a/apps/browser/src/vault/popup/components/vault/new-item-dropdown/new-item-dropdown.component.html
++++ b/apps/browser/src/vault/popup/components/vault/new-item-dropdown/new-item-dropdown.component.html
+@@ -1,27 +1,19 @@
+ @if (useNewItemDialog()) {
+   <button
+-    bitButton
+-    buttonType="primary"
++    [vaultFab]="'bwi-plus'"
++    [label]="(canCreateCipher() ? 'addItem' : 'organizationIsDeactivated') | i18n"
+     type="button"
+     (click)="navigateToNewItemPage()"
+     [disabled]="!canCreateCipher()"
+-    [bitTooltip]="!canCreateCipher() ? ('organizationIsDeactivated' | i18n) : ''"
+-    startIcon="bwi-plus"
+-  >
+-    {{ "add" | i18n }}
+-  </button>
++  ></button>
+ } @else {
+   <button
+-    bitButton
+-    startIcon="bwi-plus"
++    [vaultFab]="'bwi-plus'"
++    [label]="(canCreateCipher() ? 'addItem' : 'organizationIsDeactivated') | i18n"
+     [bitMenuTriggerFor]="itemOptions"
+-    buttonType="primary"
+     type="button"
+     [disabled]="!canCreateCipher()"
+-    [bitTooltip]="!canCreateCipher() ? ('organizationIsDeactivated' | i18n) : ''"
+-  >
+-    {{ "add" | i18n }}
+-  </button>
++  ></button>
+   <bit-menu #itemOptions>
+     @for (menuItem of cipherMenuItems$ | async; track menuItem.type) {
+       <a bitMenuItem [routerLink]="['/add-cipher']" [queryParams]="buildQueryParams(menuItem.type)">
+diff --git a/apps/browser/src/vault/popup/components/vault/new-item-dropdown/new-item-dropdown.component.ts b/apps/browser/src/vault/popup/components/vault/new-item-dropdown/new-item-dropdown.component.ts
+index 722e2764f54ca19ad49af29e2402a661c3063b98..3ffe8255509e781c2d2631858dd210a9029bac4a 100644
+--- a/apps/browser/src/vault/popup/components/vault/new-item-dropdown/new-item-dropdown.component.ts
++++ b/apps/browser/src/vault/popup/components/vault/new-item-dropdown/new-item-dropdown.component.ts
+@@ -13,8 +13,8 @@ import { CollectionId, OrganizationId } from "@bitwarden/common/types/guid";
+ import { CipherType } from "@bitwarden/common/vault/enums";
+ import { RestrictedItemTypesService } from "@bitwarden/common/vault/services/restricted-item-types.service";
+ import { CipherMenuItem, CIPHER_MENU_ITEMS } from "@bitwarden/common/vault/types/cipher-menu-items";
+-import { ButtonModule, DialogService, MenuModule, TooltipDirective } from "@bitwarden/components";
+-import { AddEditFolderDialogComponent } from "@bitwarden/vault";
++import { DialogService, MenuModule } from "@bitwarden/components";
++import { AddEditFolderDialogComponent, VaultFabComponent } from "@bitwarden/vault";
+ 
+ import { BrowserApi } from "../../../../../platform/browser/browser-api";
+ import BrowserPopupUtils from "../../../../../platform/browser/browser-popup-utils";
+@@ -31,7 +31,7 @@ export interface NewItemInitialValues {
+ @Component({
+   selector: "app-new-item-dropdown",
+   templateUrl: "new-item-dropdown.component.html",
+-  imports: [JslibModule, CommonModule, ButtonModule, RouterLink, MenuModule, TooltipDirective],
++  imports: [JslibModule, CommonModule, RouterLink, MenuModule, VaultFabComponent],
+ })
+ export class NewItemDropdownComponent implements OnInit {
+   cipherType = CipherType;
 diff --git a/apps/browser/src/vault/popup/components/vault/vault-list-items-container/vault-list-items-container.component.html b/apps/browser/src/vault/popup/components/vault/vault-list-items-container/vault-list-items-container.component.html
 index 78912b201f0f72efd91c1cbc251d8dff825bbf5c..4f286c2d5f7bdb6f5c07d0877fdca9766a177003 100644
 --- a/apps/browser/src/vault/popup/components/vault/vault-list-items-container/vault-list-items-container.component.html
@@ -1347,10 +1409,10 @@ index 224eaccd93c42bb0036d88b377265ef6aa78557e..6f9cd07f7d024f77541c55adc2877b4c
    (ngModelChange)="onSearchTextChanged()"
    appAutofocus
 diff --git a/apps/browser/src/vault/popup/components/vault/vault.component.html b/apps/browser/src/vault/popup/components/vault/vault.component.html
-index f4a9b76d51529d0e89849ae5d22fbe74480446c5..94f55e06940dcc2265b2f0f03b2bb5f34b6f7533 100644
+index f4a9b76d51529d0e89849ae5d22fbe74480446c5..29f96e7dfecaa8564dbdab559f7b7c336bfb56cc 100644
 --- a/apps/browser/src/vault/popup/components/vault/vault.component.html
 +++ b/apps/browser/src/vault/popup/components/vault/vault.component.html
-@@ -2,16 +2,20 @@
+@@ -2,15 +2,10 @@
    [collapseAboveScrollArea]="vfo1Enabled()"
    [hideOverflow]="showSkeletonsLoaders$ | async"
  >
@@ -1365,19 +1427,9 @@ index f4a9b76d51529d0e89849ae5d22fbe74480446c5..94f55e06940dcc2265b2f0f03b2bb5f3
 -      </span>
 -    }
      <ng-container slot="end">
-+      <a
-+        routerLink="/tabs/generator"
-+        class="warden-generator"
-+        [attr.aria-label]="'generator' | i18n"
-+        [bitTooltip]="'generator' | i18n"
-+        tooltipPosition="below-center"
-+      >
-+        <bit-svg [content]="generatorIcon" />
-+      </a>
        @if (!vfo1Enabled()) {
          <app-new-item-dropdown
-           [initialValues]="newItemItemValues$ | async"
-@@ -19,18 +23,25 @@
+@@ -19,18 +14,25 @@
          ></app-new-item-dropdown>
        }
  
@@ -1412,7 +1464,7 @@ index f4a9b76d51529d0e89849ae5d22fbe74480446c5..94f55e06940dcc2265b2f0f03b2bb5f3
    <!-- When vfo1 is enabled, the table (mounted below regardless of vaultState) owns this case
         itself via EmptyVaultComponent — this hand-rolled block is legacy-path only. -->
 diff --git a/apps/browser/src/vault/popup/components/vault/vault.component.spec.ts b/apps/browser/src/vault/popup/components/vault/vault.component.spec.ts
-index 94806bcee3e70133bf0cafb163e8fb5c6523e981..a4ea642e80ddd085f8062671b74cf9bad8816402 100644
+index 94806bcee3e70133bf0cafb163e8fb5c6523e981..ea0e62c3a58803cd279db0f8acfdf6574a787c86 100644
 --- a/apps/browser/src/vault/popup/components/vault/vault.component.spec.ts
 +++ b/apps/browser/src/vault/popup/components/vault/vault.component.spec.ts
 @@ -79,11 +79,12 @@ import { VaultComponent } from "./vault.component";
@@ -1429,28 +1481,7 @@ index 94806bcee3e70133bf0cafb163e8fb5c6523e981..a4ea642e80ddd085f8062671b74cf9ba
  }
  
  @Component({
-@@ -640,6 +641,20 @@ describe("VaultComponent", () => {
-       return fixture;
-     }
- 
-+    it.each([true, false])(
-+      "keeps Generator available without item creation (VFO1 %s)",
-+      fakeAsync((enabled: boolean) => {
-+        const fixture = createWithFlag(enabled);
-+        fixture.componentInstance["canCreateCipher$"] = of(false);
-+        fixture.detectChanges();
-+        const shortcut = fixture.nativeElement.querySelector('a[href="/tabs/generator"]');
-+        expect(shortcut.getAttribute("aria-label").trim()).toBe("generator");
-+        expect(shortcut.querySelector("svg")).toBeTruthy();
-+        flush();
-+        fixture.destroy();
-+      }),
-+    );
-+
-     it("shows the list table's item count in the header", fakeAsync(() => {
-       const fixture = createWithFlag(true);
- 
-@@ -685,6 +700,9 @@ describe("VaultComponent", () => {
+@@ -685,6 +686,9 @@ describe("VaultComponent", () => {
          const fixture = createWithFlag(true);
  
          expect(title(fixture)).toBe("");
@@ -1460,7 +1491,7 @@ index 94806bcee3e70133bf0cafb163e8fb5c6523e981..a4ea642e80ddd085f8062671b74cf9ba
  
          flush();
          fixture.destroy();
-@@ -696,6 +714,9 @@ describe("VaultComponent", () => {
+@@ -696,6 +700,9 @@ describe("VaultComponent", () => {
          const fixture = createWithFlag(true);
  
          expect(title(fixture)).toBe("vault");
@@ -1470,42 +1501,6 @@ index 94806bcee3e70133bf0cafb163e8fb5c6523e981..a4ea642e80ddd085f8062671b74cf9ba
  
          flush();
          fixture.destroy();
-diff --git a/apps/browser/src/vault/popup/components/vault/vault.component.ts b/apps/browser/src/vault/popup/components/vault/vault.component.ts
-index edad0b46bc2a6efc733c4c4ad3308c2d0edd2b8d..695a692fc0b79b7f1f9aa606e29305b5b74df476 100644
---- a/apps/browser/src/vault/popup/components/vault/vault.component.ts
-+++ b/apps/browser/src/vault/popup/components/vault/vault.component.ts
-@@ -57,6 +57,7 @@ import { UnionOfValues } from "@bitwarden/common/vault/types/union-of-values";
- import { skeletonLoadingDelay } from "@bitwarden/common/vault/utils/skeleton-loading.operator";
- import {
-   ButtonModule,
-+  TooltipDirective,
-   DialogService,
-   StatusLockupComponent,
-   ScrollLayoutService,
-@@ -86,6 +87,7 @@ import { CurrentAccountComponent } from "../../../../auth/popup/account-switchin
- import { PopOutComponent } from "../../../../platform/popup/components/pop-out.component";
- import { PopupHeaderComponent } from "../../../../platform/popup/layout/popup-header.component";
- import { PopupPageComponent } from "../../../../platform/popup/layout/popup-page.component";
-+import { GeneratorIcon } from "../../../../platform/popup/layout/warden-menu";
- import { ImportConfirmationPopupService } from "../../../../tools/popup/settings/import/import-confirmation-popup.service";
- import { ImportUpgradeNavigationService } from "../../../../tools/popup/settings/import/import-upgrade-navigation.service";
- import { IntroCarouselService } from "../../services/intro-carousel.service";
-@@ -144,6 +146,7 @@ const NEW_EXPERIENCE_DARK_IMG = "../../../../images/new-experience/new-experienc
-     AutofillVaultListItemsComponent,
-     VaultListItemsContainerComponent,
-     ButtonModule,
-+    TooltipDirective,
-     NewItemDropdownComponent,
-     AppVaultFabComponent,
-     ScrollingModule,
-@@ -163,6 +166,7 @@ const NEW_EXPERIENCE_DARK_IMG = "../../../../images/new-experience/new-experienc
-   providers: [{ provide: VaultItemsTransferService, useClass: DefaultVaultItemsTransferService }],
- })
- export class VaultComponent implements OnInit, OnDestroy {
-+  protected readonly generatorIcon = GeneratorIcon;
-   NudgeType = NudgeType;
-   cipherType = CipherType;
-   private activeUserId$ = this.accountService.activeAccount$.pipe(getUserId);
 diff --git a/apps/browser/src/vault/popup/components/vault/view/view.component.html b/apps/browser/src/vault/popup/components/vault/view/view.component.html
 index 8e605c24e130ee132fdcc656801f468437a80ec0..cad2b6262501a849cf6d483146554031f7797651 100644
 --- a/apps/browser/src/vault/popup/components/vault/view/view.component.html
