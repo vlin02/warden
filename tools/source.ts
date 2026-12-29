@@ -7,8 +7,8 @@ import { assets } from "./assets.ts";
 
 const webpack = "apps/browser/webpack.base.js";
 export const repo = "https://github.com/bitwarden/clients.git";
-export const tag = "browser-v2026.11.2";
-export const base = "61d70e5541e3db02d7a426dceede0a4a4f25c8d0";
+export const tag = "browser-v2026.11.3";
+export const base = "88e7883765b6c380ddb1e114693dc998c81f5bc9";
 export const tree = "var/clients";
 export const git = (...args: string[]) =>
   execFileSync("git", ["-C", tree, ...args], { encoding: "utf8" });
