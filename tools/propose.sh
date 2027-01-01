@@ -13,7 +13,7 @@ if [[ -n "$pr" ]]; then
 fi
 git config user.name 'github-actions[bot]'
 git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-git commit -m "$title"
+git commit -m "$title" -m "[skip ci]"
 gh auth setup-git
 git push origin "HEAD:refs/heads/$branch"
 sha=$(git rev-parse HEAD)
